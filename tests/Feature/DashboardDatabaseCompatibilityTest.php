@@ -142,6 +142,7 @@ class DashboardDatabaseCompatibilityTest extends TestCase
         $response = $this->post(route('memos.store'), [
             'division_id' => $division->id,
             'branch_id' => $branch->id,
+            'memo_kind' => 'assets',
             'subject' => 'Memo dari Administrator',
             'opening_paragraph' => 'Pengujian alur persetujuan Administrator.',
             'memo_date' => now()->toDateString(),
@@ -192,6 +193,7 @@ class DashboardDatabaseCompatibilityTest extends TestCase
             'is_active' => false,
         ]);
         $payload = [
+            'memo_kind' => 'assets',
             'subject' => 'Memo dengan approver tidak valid',
             'opening_paragraph' => 'Pengujian validasi pemberi persetujuan.',
             'memo_date' => now()->toDateString(),

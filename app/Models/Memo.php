@@ -13,7 +13,7 @@ class Memo extends Model
     protected $fillable = [
         'memo_number', 'submitter_id', 'on_behalf_of_id', 'division_id', 'branch_id',
         'subject', 'opening_paragraph', 'total_amount',
-        'memo_kind', 'pameran_details',
+        'memo_kind', 'ppn_enabled', 'pameran_details', 'payment_selections',
         'bank_name', 'account_number', 'account_holder',
         'memo_date', 'approver_ids', 'status', 'current_step', 'round',
         'submitted_at', 'approved_at', 'disbursed_at', 'disbursed_by', 'completed_at',
@@ -22,6 +22,8 @@ class Memo extends Model
     protected $casts = [
         'status' => MemoStatus::class,
         'pameran_details' => 'array',
+        'ppn_enabled' => 'boolean',
+        'payment_selections' => 'array',
         'approver_ids' => 'array',
         'memo_date' => 'date',
         'total_amount' => 'decimal:2',
@@ -65,6 +67,36 @@ class Memo extends Model
     public function attachments(): HasMany
     {
         return $this->hasMany(MemoAttachment::class);
+    }
+
+    public function paymentNotes(): HasMany
+    {
+        return $this->hasMany(PaymentNote::class);
+    }
+
+    /**
+     * @return array{revision: int, approval_round: ?int, requires_reapproval: bool, submitted_at: string, submitted_by: int, total: float, items: array<int, array{memo_item_id: int, name: string, description: ?string, quantity: ?int, amount: float}>}|null
+     */
+    public function latestPaymentSelection(): ?array
+    {
+        $selections = $this->payment_selections ?? [];
+
+        if ($selections === []) {
+            return null;
+        }
+
+        return collect($selections)->sortByDesc('revision')->first();
+    }
+
+    public function hasPaymentSelection(): bool
+    {
+        return $this->latestPaymentSelection() !== null;
+    }
+
+    public function hasPaymentSelectionForApprovalRound(int $round): bool
+    {
+        return collect($this->payment_selections ?? [])
+            ->contains(fn (array $selection): bool => ($selection['approval_round'] ?? null) === $round);
     }
 
     /** Semua riwayat approval (semua ronde). */

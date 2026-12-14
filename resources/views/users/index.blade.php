@@ -72,6 +72,9 @@
         .users-search-control:focus { border-color: #be123c; outline: 2px solid rgba(190,18,60,.12); }
         .users-filter-field { min-width: 0; flex: 1 1 0%; }
         .users-filter-action { flex: none; }
+        .users-toolbar-icon { border: 1px solid #dbe4ef; background: #fff; color: #475569; }
+        .users-toolbar-icon:hover { border-color: #fecdd3; background: #fff1f2; color: #be123c; }
+        .users-toolbar-icon:focus-visible { outline: 2px solid rgba(190,18,60,.2); outline-offset: 2px; }
         @media (max-width: 640px) {
             .users-filter-field { flex: 1 1 calc(50% - 8px); }
             .users-search-field { flex: 1 1 100%; }
@@ -120,13 +123,20 @@
                             @endforeach
                         </select>
                     </label>
-                    <button type="submit" class="users-filter-action inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md bg-slate-800 px-3 text-[10px] font-semibold text-white transition hover:bg-slate-700">
-                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-4.3-4.3M10.8 18a7.2 7.2 0 1 0 0-14.4 7.2 7.2 0 0 0 0 14.4Z"/></svg>
-                        Filter
+                    <button type="submit" aria-label="Cari pengguna" title="Cari pengguna" class="users-filter-action users-toolbar-icon inline-flex h-9 w-9 items-center justify-center rounded-md transition">
+                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-4.3-4.3M10.8 18a7.2 7.2 0 1 0 0-14.4 7.2 7.2 0 0 0 0 14.4Z"/></svg>
                     </button>
-                    <a href="{{ route('admin.users.create') }}" class="users-filter-action inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md bg-rose-700 px-3 text-[10px] font-semibold text-white transition hover:bg-rose-800">
-                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14m7-7H5"/></svg>
-                         User
+                    <a href="{{ route('admin.users.index') }}" aria-label="Reset pencarian" title="Reset pencarian" class="users-filter-action users-toolbar-icon inline-flex h-9 w-9 items-center justify-center rounded-md transition">
+                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5"/></svg>
+                    </a>
+                    <a href="{{ route('admin.users.import') }}" aria-label="Import pengguna" title="Import pengguna" class="users-filter-action users-toolbar-icon inline-flex h-9 w-9 items-center justify-center rounded-md transition">
+                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7 9m5-5 5 5M4 16v4h16v-4"/></svg>
+                    </a>
+                    <a href="{{ route('admin.users.export', request()->only(['q', 'division_id', 'jabatan'])) }}" aria-label="Export pengguna" title="Export pengguna" class="users-filter-action users-toolbar-icon inline-flex h-9 w-9 items-center justify-center rounded-md transition">
+                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m0 0 5-5m-5 5-5-5M4 16v4h16v-4"/></svg>
+                    </a>
+                    <a href="{{ route('admin.users.create') }}" aria-label="Tambah pengguna" title="Tambah pengguna" class="users-filter-action inline-flex h-9 w-9 items-center justify-center rounded-md bg-rose-700 text-white transition hover:bg-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-300">
+                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14m7-7H5"/></svg>
                     </a>
                 </form>
 
@@ -170,10 +180,26 @@
                                         </td>
                                         <td class="px-3 py-2.5 text-[9px] text-slate-600">{{ $user->branch?->name ?? '—' }}</td>
                                         <td class="px-3 py-2.5 text-center">
-                                            <a href="{{ route('admin.users.edit', $user) }}" aria-label="Edit {{ $user->name }}" title="Edit pengguna"
-                                               class="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-rose-50 hover:text-rose-700">
-                                                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m16 5 3 3M4 20l4.5-1 11-11a2.1 2.1 0 0 0-3-3l-11 11L4 20Z"/></svg>
-                                            </a>
+                                            <div class="inline-flex items-center justify-center gap-1">
+                                                <a href="{{ route('admin.users.show', $user) }}" aria-label="Lihat {{ $user->name }}" title="Lihat pengguna"
+                                                   class="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-cyan-50 hover:text-cyan-700">
+                                                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                                                </a>
+                                                <a href="{{ route('admin.users.edit', $user) }}" aria-label="Edit {{ $user->name }}" title="Edit pengguna"
+                                                   class="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-rose-50 hover:text-rose-700">
+                                                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m16 5 3 3M4 20l4.5-1 11-11a2.1 2.1 0 0 0-3-3l-11 11L4 20Z"/></svg>
+                                                </a>
+                                                @if($user->id !== auth()->id())
+                                                    <form method="POST" action="{{ route('admin.users.destroy', $user) }}" onsubmit="return confirm('Hapus pengguna ini secara permanen?')">
+                                                        @csrf
+                                                        @method('DELETE')
+                                                        <button type="submit" aria-label="Hapus {{ $user->name }}" title="Hapus pengguna"
+                                                                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-red-50 hover:text-red-700">
+                                                            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16m-10 4v6m4-6v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>
+                                                        </button>
+                                                    </form>
+                                                @endif
+                                            </div>
                                         </td>
                                     </tr>
                                 @empty

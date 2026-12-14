@@ -109,13 +109,21 @@ class MemoController extends Controller
         return $this->afterSave($request, $memo, 'Draft memo tersimpan.');
     }
 
-    public function show(Memo $memo)
+    public function show(Request $request, Memo $memo)
     {
+        if (
+            $memo->status === MemoStatus::Approved
+            && $memo->hasPaymentSelection()
+            && $request->user()->hasRole('admin_keuangan')
+        ) {
+            return redirect()->route('payments.show', $memo);
+        }
+
         Gate::authorize('view', $memo);
-        $memo->load(['items', 'attachments.uploader', 'division', 'branch', 'submitter', 'onBehalfOf',
+        $memo->load(['items.payments.user', 'attachments.uploader', 'division', 'branch', 'submitter', 'onBehalfOf',
             'approvals.approverRole', 'approvals.assignedApprover', 'approvals.actor']);
 
-        return view('memos.show', compact('memo'));
+        return view('memos.show', ['memo' => $memo, 'paymentPage' => false]);
     }
 
     public function edit(Request $request, Memo $memo)
@@ -210,13 +218,18 @@ class MemoController extends Controller
 
             $memo->items()->create([
                 'name' => $item['name'],
+                'description' => $item['description'] ?? null,
                 'qty' => $qty,
                 'unit_price' => $price,
                 'subtotal' => $subtotal,
             ]);
         }
 
-        $memo->update(['total_amount' => $total]);
+        $ppnAmount = $memo->memo_kind !== 'pameran' && $memo->ppn_enabled
+            ? round($total * 0.11, 2)
+            : 0;
+
+        $memo->update(['total_amount' => $total + $ppnAmount]);
     }
 
     /**
@@ -230,6 +243,7 @@ class MemoController extends Controller
         $attributes = [
             ...$request->safe()->only(['subject', 'opening_paragraph', 'memo_date']),
             'memo_kind' => $memoKind,
+            'ppn_enabled' => ! $isPameran && $request->boolean('ppn_enabled'),
             'pameran_details' => $isPameran ? $request->validated('pameran') : null,
             'bank_name' => $isPameran ? null : $request->validated('bank_name'),
             'account_number' => $isPameran ? null : $request->validated('account_number'),
@@ -244,11 +258,11 @@ class MemoController extends Controller
     }
 
     /**
-     * @return array<int, array{name: string, qty: int, unit_price: float|int|string}>
+     * @return array<int, array{name: string, description?: string|null, qty: int|null, unit_price: float|int|string}>
      */
     private function itemsFor(MemoRequest $request): array
     {
-        if ($request->validated('memo_kind') === 'pengajuan') {
+        if ($request->validated('memo_kind') !== 'pameran') {
             return $request->validated('items');
         }
 

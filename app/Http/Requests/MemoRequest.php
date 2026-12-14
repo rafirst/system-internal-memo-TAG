@@ -2,11 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\MemoKind;
 use App\Enums\MemoStatus;
 use App\Models\Role;
+use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class MemoRequest extends FormRequest
 {
@@ -18,13 +21,103 @@ class MemoRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         if (! $this->has('memo_kind')) {
-            $this->merge(['memo_kind' => 'pengajuan']);
+            $this->merge(['memo_kind' => '']);
         }
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            $memo = $this->route('memo');
+            $isHeadOfficeUser = strtolower(trim((string) $this->user()?->branch?->name)) === 'head office';
+            $isExistingHoMemo = $memo && $memo->memo_kind === MemoKind::HO->value;
+
+            if ($this->input('memo_kind') === MemoKind::HO->value && ! $isHeadOfficeUser && ! $isExistingHoMemo) {
+                $validator->errors()->add('memo_kind', 'Kategori HO hanya tersedia untuk user cabang Head Office.');
+            }
+
+            $shouldValidateApprovers = $this->input('action') === 'submit'
+                || ($memo && $memo->status === MemoStatus::Pending);
+
+            if (! $shouldValidateApprovers) {
+                return;
+            }
+
+            $memoKind = (string) $this->input('memo_kind');
+            $requiredLabels = MemoKind::approverLabelsFor($memoKind);
+            $approverIds = array_map('intval', (array) $this->input('approver_ids', []));
+
+            if ($requiredLabels === []) {
+                $validator->errors()->add('memo_kind', 'Kategori memo belum memiliki aturan approver.');
+
+                return;
+            }
+
+            $users = User::with('role')
+                ->whereIn('id', $approverIds)
+                ->where('is_active', true)
+                ->get()
+                ->keyBy('id');
+            $currentUser = $this->user();
+            $branchScopedLabels = ['ADH', 'ADH CABANG', 'KEPALA CABANG', 'KEPALA BENGKEL', 'KACAB', 'KABENG'];
+            $mustMatchBranch = $currentUser?->branch_id !== null;
+
+            $matchedLabels = [];
+            foreach ($approverIds as $approverId) {
+                $user = $users->get($approverId);
+                if (! $user) {
+                    $validator->errors()->add('approver_ids', 'Approver harus user aktif yang tersedia.');
+
+                    return;
+                }
+
+                foreach (MemoKind::approverLabelsForUser($user) as $label) {
+                    if (in_array($label, $requiredLabels, true) && ! in_array($label, $matchedLabels, true)) {
+                        if (
+                            $mustMatchBranch
+                            && in_array($label, $branchScopedLabels, true)
+                            && $user->branch_id !== $currentUser->branch_id
+                        ) {
+                            $validator->errors()->add(
+                                'approver_ids',
+                                'Approver cabang harus berasal dari cabang akun Anda.',
+                            );
+
+                            return;
+                        }
+
+                        $matchedLabels[] = $label;
+                        break;
+                    }
+                }
+            }
+
+            sort($requiredLabels);
+            sort($matchedLabels);
+            if (count($approverIds) !== count($requiredLabels) || $matchedLabels !== $requiredLabels) {
+                $validator->errors()->add(
+                    'approver_ids',
+                    'Daftar approver harus sesuai dengan kategori memo: '.implode(', ', $requiredLabels).'.',
+                );
+            }
+        });
     }
 
     public function rules(): array
     {
         $memo = $this->route('memo');
+        $memoKindRules = [
+            'required',
+            'string',
+            Rule::in(array_map(
+                fn (MemoKind $memoKind): string => $memoKind->value,
+                MemoKind::cases(),
+            )),
+        ];
+
+        if (! $memo) {
+            $memoKindRules[] = Rule::notIn([MemoKind::Pengajuan->value]);
+        }
 
         return [
             'division_id' => [
@@ -37,7 +130,8 @@ class MemoRequest extends FormRequest
                 'nullable',
                 'exists:branches,id',
             ],
-            'memo_kind' => ['required', 'string', 'in:pengajuan,pameran'],
+            'memo_kind' => $memoKindRules,
+            'ppn_enabled' => ['nullable', 'boolean'],
             'subject' => ['required', 'string', 'max:255'],
             'opening_paragraph' => ['required', 'string'],
             'memo_date' => ['required', 'date'],
@@ -46,6 +140,7 @@ class MemoRequest extends FormRequest
             'account_holder' => ['nullable', 'string', 'max:150'],
             'items' => ['exclude_if:memo_kind,pameran', 'required', 'array', 'min:1'],
             'items.*.name' => ['required', 'string', 'max:255'],
+            'items.*.description' => ['nullable', 'string', 'max:2000'],
             'items.*.qty' => ['nullable', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'pameran' => ['exclude_unless:memo_kind,pameran', 'required', 'array'],
@@ -98,6 +193,7 @@ class MemoRequest extends FormRequest
             'opening_paragraph' => 'Paragraf pembuka',
             'memo_date' => 'Tanggal memo',
             'items.*.name' => 'Nama item',
+            'items.*.description' => 'Keterangan item',
             'items.*.qty' => 'Jumlah',
             'items.*.unit_price' => 'Harga',
             'pameran.location' => 'Lokasi pameran',

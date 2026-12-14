@@ -7,6 +7,7 @@ use App\Http\Controllers\MemoActionController;
 use App\Http\Controllers\MemoController;
 use App\Http\Controllers\MemoPdfController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\UserController;
 use App\Http\Middleware\EnsureRole;
 use Illuminate\Support\Facades\Route;
@@ -30,6 +31,12 @@ Route::middleware('auth')->group(function () {
     Route::post('memos/{memo}/deny', [MemoActionController::class, 'deny'])->name('memos.deny');
     Route::post('memos/{memo}/disburse', [MemoActionController::class, 'disburse'])->name('memos.disburse');
     Route::post('memos/{memo}/realization', [MemoActionController::class, 'realization'])->name('memos.realization');
+    Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
+    Route::get('payments/{memo}', [PaymentController::class, 'show'])->name('payments.show');
+    Route::post('payments/{memo}/selection', [PaymentController::class, 'storeSelection'])->name('payments.selection.store');
+    Route::post('payments/{memo}/notes', [PaymentController::class, 'storeNote'])->name('payments.notes.store');
+    Route::post('payments/{memo}/proofs', [PaymentController::class, 'uploadProof'])->name('payments.proofs.store');
+    Route::post('payments/{memo}/documents', [PaymentController::class, 'uploadDocuments'])->name('payments.documents.store');
     Route::get('memos/{memo}/pdf', MemoPdfController::class)->name('memos.pdf');
     Route::get('memos/{memo}/pdf/download', [MemoPdfController::class, 'download'])->name('memos.pdf.download');
     Route::get('memos/{memo}/attachments/{attachment}/preview', [AttachmentController::class, 'preview'])
@@ -42,7 +49,11 @@ Route::middleware('auth')->group(function () {
     Route::get('notifications/{id}', [NotificationController::class, 'open'])->name('notifications.open');
 
     Route::middleware(EnsureRole::class.':administrator')->prefix('admin')->name('admin.')->group(function () {
-        Route::resource('users', UserController::class)->except(['show', 'destroy']);
+        Route::get('users/import', [UserController::class, 'importPage'])->name('users.import');
+        Route::post('users/import', [UserController::class, 'import'])->name('users.import.store');
+        Route::get('users/import/template', [UserController::class, 'importTemplate'])->name('users.import.template');
+        Route::get('users/export', [UserController::class, 'export'])->name('users.export');
+        Route::resource('users', UserController::class);
         Route::post('users/{user}/test-email', [UserController::class, 'testEmail'])->name('users.test-email');
     });
 });

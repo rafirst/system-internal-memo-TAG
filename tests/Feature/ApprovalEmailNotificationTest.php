@@ -88,13 +88,24 @@ class ApprovalEmailNotificationTest extends TestCase
         $service->approve($memo->fresh(), $director);
         $this->assertNotificationSentTo($staff, 'Memo disetujui seluruhnya');
         $this->assertNotificationSentTo($supervisor, 'Memo disetujui seluruhnya');
-        $this->assertNotificationSentTo($finance, 'Memo siap dicairkan');
+        Notification::assertNotSentTo($finance, MemoNotification::class, fn (MemoNotification $notification) => $notification->title === 'Memo siap dibayar');
+
+        Storage::fake('local');
+        $itemId = $memo->items()->value('id');
+        $service->submitPaymentSelection(
+            $memo->fresh(),
+            $staff,
+            [$itemId],
+            [$itemId => 1],
+            [$itemId => 100000],
+            UploadedFile::fake()->image('invoice.jpg'),
+        );
+        $this->assertNotificationSentTo($finance, 'Verifikasi pembayaran siap diproses');
 
         $service->disburse($memo->fresh(), $finance);
         $this->assertNotificationSentTo($staff, 'Dana telah dicairkan');
         $this->assertNotificationSentTo($supervisor, 'Dana telah dicairkan');
 
-        Storage::fake('local');
         $service->complete($memo->fresh(), $staff, [
             UploadedFile::fake()->createWithContent('bukti.pdf', '%PDF-1.4 bukti'),
         ]);

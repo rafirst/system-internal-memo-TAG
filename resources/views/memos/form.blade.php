@@ -45,6 +45,8 @@
         .memo-composer-paper-items { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-size: 8px; }
         .memo-composer-paper-items th, .memo-composer-paper-items td { border: 1px solid #111827; padding: 4px; }
         .memo-composer-paper-items th { background: #eee; text-align: center; }
+        .memo-composer-paper-summary-start td { border-bottom: 0; }
+        .memo-composer-paper-summary-end td { border-top: 0; }
         .memo-composer-paper-approvals { margin-top: 22px; border-top: 1px solid #d1d5db; padding-top: 8px; }
         .memo-composer-paper-approval-group { margin-top: 9px; }
         .memo-composer-paper-approval-heading {
@@ -119,15 +121,17 @@
         'note' => '',
     ], is_array($oldPameran) ? $oldPameran : ($memo?->pameran_details ?? []));
     $initialItems = old('items', $memo
-        ? $memo->items->map(fn ($i) => ['name' => $i->name, 'qty' => $i->qty, 'unit_price' => (float) $i->unit_price])->all()
-        : [['name' => '', 'qty' => '', 'unit_price' => '']]);
+        ? $memo->items->map(fn ($i) => ['name' => $i->name, 'description' => $i->description, 'qty' => $i->qty, 'unit_price' => (float) $i->unit_price])->all()
+        : [['name' => '', 'description' => '', 'qty' => '', 'unit_price' => '']]);
     $approverOptions = $approvers->map(fn ($approver) => [
         'id' => (string) $approver->id,
         'name' => $approver->name,
         'role' => $approver->role?->label ?? $approver->role?->name ?? 'Lainnya',
         'jabatan' => $approver->jabatan ?? '',
         'officeType' => $approver->office_type ?? '',
+        'branchId' => (string) ($approver->branch_id ?? ''),
         'branchName' => $approver->branch?->name ?? '',
+        'matchLabels' => \App\Enums\MemoKind::approverLabelsForUser($approver),
     ])->values();
     $approverOptionsById = $approverOptions->keyBy('id');
     $initialApproverIds = array_map('strval', old('approver_ids', $memo?->approver_ids ?? []));
@@ -139,9 +143,8 @@
         ])
         ->values()
         ->all();
-    if ($initialApproverRows === []) {
-        $initialApproverRows[] = ['id' => '', 'query' => '', 'open' => false];
-    }
+    $initialMemoKind = old('memo_kind', $memo?->memo_kind ?? '');
+    $initialApproverRequirements = \App\Enums\MemoKind::approverLabelsFor($initialMemoKind);
     $lastDenied = $isRevision ? $memo->approvals->where('status', \App\Enums\ApprovalStatus::Denied)->sortByDesc('round')->first() : null;
     $selectedDivision = isset($divisions) ? $divisions->firstWhere('id', old('division_id')) : null;
     $selectedBranch = isset($branches) ? $branches->firstWhere('id', old('branch_id')) : null;
@@ -149,15 +152,20 @@
     $branchCity = $memo?->branch?->city ?? $selectedBranch?->city ?? auth()->user()->branch?->city ?? '';
     $requester = $memo?->onBehalfOf ?? $memo?->submitter ?? auth()->user();
     $requesterBranchName = $requester->office_type === 'branch' ? ($requester->branch?->name ?? '') : '';
+    $approverBranchId = auth()->user()->branch_id !== null ? (string) auth()->user()->branch_id : '';
+    $canUseHoMemo = strtolower(trim((string) auth()->user()->branch?->name)) === 'head office';
 @endphp
 
 <div
     class="memo-composer"
+    x-init="initCategoryApprovers()"
     x-data="{
         items: {{ \Illuminate\Support\Js::from($initialItems) }},
         approverOptions: {{ \Illuminate\Support\Js::from($approverOptions) }},
         approverRows: {{ \Illuminate\Support\Js::from($initialApproverRows) }},
-        memoKind: {{ \Illuminate\Support\Js::from(old('memo_kind', $memo?->memo_kind ?? 'pengajuan')) }},
+        approverBranchId: {{ \Illuminate\Support\Js::from($approverBranchId) }},
+        approverRequirements: {{ \Illuminate\Support\Js::from($initialApproverRequirements) }},
+        memoKind: {{ \Illuminate\Support\Js::from($initialMemoKind) }},
         pameran: {{ \Illuminate\Support\Js::from($initialPameran) }},
         subject: {{ \Illuminate\Support\Js::from(old('subject', $memo?->subject ?? '')) }},
         openingParagraph: {{ \Illuminate\Support\Js::from(old('opening_paragraph', $memo?->opening_paragraph ?? '')) }},
@@ -165,14 +173,53 @@
         bankName: {{ \Illuminate\Support\Js::from(old('bank_name', $memo?->bank_name ?? '')) }},
         accountNumber: {{ \Illuminate\Support\Js::from(old('account_number', $memo?->account_number ?? '')) }},
         accountHolder: {{ \Illuminate\Support\Js::from(old('account_holder', $memo?->account_holder ?? '')) }},
+        ppnEnabled: {{ \Illuminate\Support\Js::from(old('ppn_enabled', $memo?->ppn_enabled ?? false)) }},
         attachmentNames: [],
         divisionName: {{ \Illuminate\Support\Js::from($divisionName) }},
         branchCity: {{ \Illuminate\Support\Js::from($branchCity) }},
         requesterOfficeType: {{ \Illuminate\Support\Js::from($requester->office_type ?? '') }},
         requesterBranchName: {{ \Illuminate\Support\Js::from($requesterBranchName) }},
         requesterJabatan: {{ \Illuminate\Support\Js::from($requester->jabatan ?? '') }},
-        add() { this.items.push({ name: '', qty: '', unit_price: '' }) },
+        add() { this.items.push({ name: '', description: '', qty: '', unit_price: '' }) },
         remove(i) { if (this.items.length > 1) this.items.splice(i, 1) },
+        initCategoryApprovers() {
+            this.applyCategoryApprovers()
+        },
+        applyCategoryApprovers() {
+            const requirements = {{ \Illuminate\Support\Js::from(collect(\App\Enums\MemoKind::cases())->mapWithKeys(fn ($kind) => [$kind->value => $kind->approverLabels()])->all()) }}
+            this.approverRequirements = requirements[this.memoKind] || []
+            const existingIds = this.approverRows.map(row => row.id).filter(Boolean)
+            this.approverRows = this.approverRequirements.map(label => {
+                const matches = this.approversForRequirement(label)
+                const existing = matches.find(approver => existingIds.includes(approver.id))
+                const selected = existing || matches[0] || null
+                return {
+                    id: selected ? selected.id : '',
+                    requirement: label,
+                    query: selected ? selected.name : '',
+                    open: false,
+                }
+            })
+        },
+        approversForRequirement(label) {
+            return this.approverOptions.filter(approver =>
+                approver.matchLabels.includes(label) &&
+                (!this.approverBranchId || !this.isBranchRequirement(label) || approver.branchId === this.approverBranchId)
+            )
+        },
+        isBranchRequirement(label) {
+            return ['ADH', 'ADH CABANG', 'KEPALA CABANG', 'KEPALA BENGKEL', 'KACAB', 'KABENG'].includes(label)
+        },
+        isFixedBranchApprover(label) {
+            return Boolean(this.approverBranchId) &&
+                this.isBranchRequirement(label) &&
+                this.approversForRequirement(label).length === 1
+        },
+        setCategoryApprover(index, approverId) {
+            const approver = this.approverOptions.find(option => option.id === approverId)
+            this.approverRows[index].id = approver ? approver.id : ''
+            this.approverRows[index].query = approver ? approver.name : ''
+        },
         addApprover() {
             this.approverRows.push({ id: '', query: '', open: false })
         },
@@ -210,7 +257,9 @@
             return this.approverRows.filter(row => row.id).slice(-1)[0]?.id || ''
         },
         sub(it) { return (Number(it.qty) || 1) * (Number(it.unit_price) || 0) },
-        get total() { return this.items.reduce((sum, item) => sum + this.sub(item), 0) },
+        get subtotal() { return this.items.reduce((sum, item) => sum + this.sub(item), 0) },
+        get ppnAmount() { return this.memoKind !== 'pameran' && this.ppnEnabled ? this.subtotal * 0.11 : 0 },
+        get total() { return this.subtotal + this.ppnAmount },
         fmt(n) { return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(n || 0) },
         rupiah(n) { return 'Rp ' + this.fmt(n) + ',-' },
         sayNumber(n) {
@@ -297,9 +346,22 @@
 
                     <div class="mb-3">
                         <label for="memo_kind" class="memo-composer-label">Jenis Internal Memo <span class="text-red-600">*</span></label>
-                        <select id="memo_kind" name="memo_kind" x-model="memoKind" required class="memo-composer-input">
-                            <option value="pengajuan">Pengajuan</option>
-                            <option value="pameran">Pameran</option>
+                        <select id="memo_kind" name="memo_kind" x-model="memoKind" @change="$nextTick(() => applyCategoryApprovers())" required class="memo-composer-input">
+                            <option value="" disabled>Pilih jenis memo</option>
+                            @if($memo?->memo_kind === \App\Enums\MemoKind::Pengajuan->value)
+                                <option value="{{ \App\Enums\MemoKind::Pengajuan->value }}">{{ \App\Enums\MemoKind::Pengajuan->label() }}</option>
+                            @endif
+                            @if($memo?->memo_kind === 'assets')
+                                <option value="assets">Assets</option>
+                            @endif
+                            @foreach (\App\Enums\MemoKind::cases() as $memoKindOption)
+                                @if(
+                                    $memoKindOption !== \App\Enums\MemoKind::Pengajuan
+                                    && ($memoKindOption !== \App\Enums\MemoKind::HO || $canUseHoMemo || $memo?->memo_kind === $memoKindOption->value)
+                                )
+                                    <option value="{{ $memoKindOption->value }}">{{ $memoKindOption->label() }}</option>
+                                @endif
+                            @endforeach
                         </select>
                         @error('memo_kind')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                     </div>
@@ -445,7 +507,7 @@
                         <p class="mt-3 text-[10px] text-slate-500">Rentang biaya tetap dicetak; batas maksimum dipakai sebagai nilai total untuk approval dan pencairan.</p>
                     </div>
 
-                    <div x-show="memoKind === 'pengajuan'">
+                    <div x-show="memoKind !== 'pameran'">
                     <div class="mb-3 flex items-start justify-between gap-3">
                         <div class="flex items-start gap-2.5">
                             <span class="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-red-50 text-red-700" aria-hidden="true">
@@ -462,11 +524,12 @@
                     </div>
 
                     <div class="overflow-x-auto">
-                        <table class="w-full min-w-[610px] text-left text-xs">
+                        <table class="w-full min-w-[760px] text-left text-xs">
                             <thead class="border-y border-slate-100 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
                                 <tr>
                                     <th class="w-8 px-2 py-2">No.</th>
                                     <th class="px-2 py-2">Item</th>
+                                    <th class="w-48 px-2 py-2">Keterangan</th>
                                     <th class="w-20 px-2 py-2">Jumlah</th>
                                     <th class="w-36 px-2 py-2">Harga Satuan (Rp)</th>
                                     <th class="w-36 px-2 py-2 text-right">Subtotal (Rp)</th>
@@ -478,15 +541,19 @@
                                     <tr class="border-b border-slate-100">
                                         <td class="px-2 py-2 text-slate-400" x-text="i + 1"></td>
                                         <td class="px-2 py-2">
-                                            <input type="text" :name="`items[${i}][name]`" x-model="it.name" :disabled="memoKind !== 'pengajuan'" required maxlength="255"
+                                            <input type="text" :name="`items[${i}][name]`" x-model="it.name" :disabled="memoKind === 'pameran'" required maxlength="255"
                                                    class="memo-composer-input min-w-36" placeholder="Nama item">
                                         </td>
                                         <td class="px-2 py-2">
-                                            <input type="number" min="1" :name="`items[${i}][qty]`" x-model="it.qty" :disabled="memoKind !== 'pengajuan'"
+                                            <textarea :name="`items[${i}][description]`" x-model="it.description" :disabled="memoKind === 'pameran'" maxlength="2000" rows="2"
+                                                      class="memo-composer-input min-w-44 text-[11px] text-slate-600" placeholder="Keterangan item (opsional)"></textarea>
+                                        </td>
+                                        <td class="px-2 py-2">
+                                            <input type="number" min="1" :name="`items[${i}][qty]`" x-model="it.qty" :disabled="memoKind === 'pameran'"
                                                    class="memo-composer-input" placeholder="-">
                                         </td>
                                         <td class="px-2 py-2">
-                                            <input type="number" min="0" step="any" :name="`items[${i}][unit_price]`" x-model="it.unit_price" :disabled="memoKind !== 'pengajuan'" required
+                                            <input type="number" min="0" step="any" :name="`items[${i}][unit_price]`" x-model="it.unit_price" :disabled="memoKind === 'pameran'" required
                                                    class="memo-composer-input" placeholder="0">
                                         </td>
                                         <td class="px-2 py-2 text-right font-medium text-slate-700" x-text="fmt(sub(it))"></td>
@@ -499,23 +566,38 @@
                                 </template>
                             </tbody>
                             <tfoot>
+                                <tr class="text-slate-700">
+                                    <td colspan="5" class="px-2 pt-3 text-right">Subtotal</td>
+                                    <td class="px-2 pt-3 text-right" x-text="fmt(subtotal)"></td>
+                                    <td></td>
+                                </tr>
+                                <tr x-show="memoKind !== 'pameran' && ppnEnabled" class="text-slate-700">
+                                    <td colspan="5" class="px-2 pt-1.5 text-right">PPN 11%</td>
+                                    <td class="px-2 pt-1.5 text-right" x-text="fmt(ppnAmount)"></td>
+                                    <td></td>
+                                </tr>
                                 <tr class="font-bold text-slate-800">
-                                    <td colspan="4" class="px-2 pt-3 text-right">Total</td>
+                                    <td colspan="5" class="px-2 pt-3 text-right">Total</td>
                                     <td class="px-2 pt-3 text-right" x-text="fmt(total)"></td>
                                     <td></td>
                                 </tr>
                             </tfoot>
                         </table>
                     </div>
+                    <label x-show="memoKind !== 'pameran'" class="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                        <input type="checkbox" name="ppn_enabled" value="1" x-model="ppnEnabled" class="rounded border-slate-300 text-red-600 focus:ring-red-500">
+                        Tambahkan PPN 11%
+                    </label>
                     <p class="mt-2 text-[10px] text-slate-400">Jumlah boleh dikosongkan (dihitung 1 dan tercetak “-” pada PDF).</p>
                     @error('items')<p class="mt-2 text-xs text-red-600">{{ $message }}</p>@enderror
                     @error('items.*.name')<p class="mt-2 text-xs text-red-600">{{ $message }}</p>@enderror
+                    @error('items.*.description')<p class="mt-2 text-xs text-red-600">{{ $message }}</p>@enderror
                     @error('items.*.qty')<p class="mt-2 text-xs text-red-600">{{ $message }}</p>@enderror
                     @error('items.*.unit_price')<p class="mt-2 text-xs text-red-600">{{ $message }}</p>@enderror
                     </div>
                 </section>
 
-                <section x-show="memoKind === 'pengajuan'" class="memo-composer-section shadow-sm">
+                <section x-show="memoKind !== 'pameran'" class="memo-composer-section shadow-sm">
                     <div class="mb-3 flex items-start gap-2.5">
                         <span class="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-red-50 text-red-700" aria-hidden="true">
                             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -530,19 +612,19 @@
                     <div class="grid gap-3 sm:grid-cols-3">
                         <div>
                             <label for="bank_name" class="memo-composer-label">Bank</label>
-                            <input id="bank_name" type="text" name="bank_name" x-model="bankName" :disabled="memoKind !== 'pengajuan'" value="{{ old('bank_name', $memo?->bank_name) }}"
+                            <input id="bank_name" type="text" name="bank_name" x-model="bankName" :disabled="memoKind === 'pameran'" value="{{ old('bank_name', $memo?->bank_name) }}"
                                    class="memo-composer-input" placeholder="Contoh: BCA">
                             @error('bank_name')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                         </div>
                         <div>
                             <label for="account_number" class="memo-composer-label">No. rekening</label>
-                            <input id="account_number" type="text" name="account_number" x-model="accountNumber" :disabled="memoKind !== 'pengajuan'" value="{{ old('account_number', $memo?->account_number) }}"
+                            <input id="account_number" type="text" name="account_number" x-model="accountNumber" :disabled="memoKind === 'pameran'" value="{{ old('account_number', $memo?->account_number) }}"
                                    class="memo-composer-input" placeholder="Nomor rekening">
                             @error('account_number')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                         </div>
                         <div>
                             <label for="account_holder" class="memo-composer-label">Atas nama</label>
-                            <input id="account_holder" type="text" name="account_holder" x-model="accountHolder" :disabled="memoKind !== 'pengajuan'" value="{{ old('account_holder', $memo?->account_holder) }}"
+                            <input id="account_holder" type="text" name="account_holder" x-model="accountHolder" :disabled="memoKind === 'pameran'" value="{{ old('account_holder', $memo?->account_holder) }}"
                                    class="memo-composer-input" placeholder="Nama pemilik rekening">
                             @error('account_holder')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                         </div>
@@ -559,19 +641,9 @@
                             </span>
                             <div>
                                 <h2 class="text-sm font-bold text-slate-800">Pemberi Persetujuan <span class="text-red-600">*</span></h2>
-                                <p class="text-[11px] text-slate-500">Pilih minimal satu user aktif. Urutan pilihan menentukan urutan approval.</p>
+                                <p class="text-[11px] text-slate-500">Daftar approver otomatis mengikuti kategori memo yang dipilih.</p>
                             </div>
                         </div>
-                        @if($approvers->isNotEmpty())
-                            <button type="button"
-                                    @click="addApprover()"
-                                    class="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-200 px-2.5 py-1.5 text-[10px] font-semibold text-red-700 transition hover:bg-red-50 sm:px-3 sm:text-[11px]">
-                                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m-7-7h14"/>
-                                </svg>
-                                <span>approver</span>
-                            </button>
-                        @endif
                     </div>
 
                     <input type="hidden" name="approver_ids_present" value="1">
@@ -581,64 +653,46 @@
                         </template>
                     </template>
 
-                    <div class="mb-3 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-[10px] leading-relaxed text-blue-800">
-                        Approver berikutnya menerima email setelah approver sebelumnya menyetujui. Jika ada penolakan, proses memo langsung berhenti.
+                    <div x-cloak x-show="!memoKind" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                        Pilih kategori memo terlebih dahulu untuk menampilkan approver.
                     </div>
-
-                    @if($approvers->isEmpty())
-                        <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                            Belum ada user aktif yang dapat dipilih sebagai approver.
-                        </p>
-                    @else
-                        <div class="space-y-2.5">
-                            <template x-for="(row, index) in approverRows" :key="index">
-                                <div class="flex items-start gap-2">
-                                    <span x-text="index + 1" class="mt-2.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-red-50 text-[10px] font-bold text-red-700"></span>
-                                    <div class="relative min-w-0 flex-1">
-                                        <input type="text"
-                                               :value="row.query"
-                                               @input="setApproverQuery(index, $event.target.value)"
-                                               @focus="row.open = true"
-                                               @click.away="row.open = false"
-                                               @keydown.escape="row.open = false"
-                                               autocomplete="off"
-                                               :aria-expanded="row.open"
-                                               aria-label="Cari user pemberi persetujuan"
-                                               placeholder="Ketik nama, jabatan, atau role approver..."
-                                               class="memo-composer-input">
-                                        <div x-cloak x-show="row.open"
-                                             class="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-                                            <template x-for="approver in filteredApprovers(index)" :key="approver.id">
-                                                <button type="button"
-                                                        @click="selectApprover(index, approver)"
-                                                        class="flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition hover:bg-red-50">
-                                                    <span class="min-w-0">
-                                                        <span x-text="approver.name" class="block truncate text-xs font-semibold text-slate-700"></span>
-                                                        <span class="mt-0.5 block truncate text-[10px] text-slate-500" x-text="[approver.role, approver.jabatan].filter(Boolean).join(' · ')"></span>
-                                                    </span>
-                                                    <svg class="mt-0.5 h-4 w-4 shrink-0 text-red-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                                                        <path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6"/>
-                                                    </svg>
-                                                </button>
-                                            </template>
-                                            <p x-show="filteredApprovers(index).length === 0" class="px-3 py-2 text-xs text-slate-400">
-                                                Tidak ada user yang cocok.
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <button type="button"
-                                            @click="removeApprover(index)"
-                                            :disabled="approverRows.length === 1"
-                                            aria-label="Hapus approver"
-                                            class="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40">
-                                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 7h14m-12 0 1 14h8l1-14M9 7V4h6v3m-5 4v6m4-6v6"/>
-                                        </svg>
-                                    </button>
+                    <div x-cloak x-show="memoKind && approverRows.length === 0" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        Kategori ini belum memiliki aturan approver.
+                    </div>
+                    <div class="space-y-2.5">
+                        <template x-for="(row, index) in approverRows" :key="row.requirement">
+                            <div class="grid items-start gap-2 sm:grid-cols-[150px_minmax(0,1fr)]">
+                                <div class="mt-2">
+                                    <span x-text="index + 1" class="mr-2 inline-grid h-6 w-6 place-items-center rounded-full bg-red-50 text-[10px] font-bold text-red-700"></span>
+                                    <span x-text="row.requirement" class="text-[11px] font-bold text-slate-700"></span>
                                 </div>
-                            </template>
-                        </div>
-                    @endif
+                                <div>
+                                    <template x-if="approversForRequirement(row.requirement).length && isFixedBranchApprover(row.requirement)">
+                                        <div class="memo-composer-input flex items-center justify-between gap-2">
+                                            <span x-text="approversForRequirement(row.requirement)[0].name"></span>
+                                            <span class="text-xs text-slate-500" x-text="approversForRequirement(row.requirement)[0].branchName"></span>
+                                        </div>
+                                    </template>
+                                    <template x-if="approversForRequirement(row.requirement).length && !isFixedBranchApprover(row.requirement)">
+                                        <select :aria-label="`Pilih ${row.requirement}`"
+                                                :value="row.id"
+                                                @change="setCategoryApprover(index, $event.target.value)"
+                                                class="memo-composer-input">
+                                            <template x-for="approver in approversForRequirement(row.requirement)" :key="approver.id">
+                                                <option :value="approver.id" :selected="row.id === approver.id"
+                                                        x-text="`${approver.name} — ${[approver.role, approver.jabatan].filter(Boolean).join(' · ')}`"></option>
+                                            </template>
+                                        </select>
+                                    </template>
+                                    <template x-if="!approversForRequirement(row.requirement).length">
+                                        <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                            Belum ada user aktif dengan posisi <span x-text="row.requirement"></span><span x-show="approverBranchId"> untuk cabang akun Anda</span>.
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
                     @error('approver_ids')<p class="mt-2 text-xs text-red-600">{{ $message }}</p>@enderror
                     @if($errors->has('approver_ids.*'))
                         <p class="mt-2 text-xs text-red-600">{{ $errors->first('approver_ids.*') }}</p>
@@ -729,22 +783,31 @@
                     <p class="mt-3">Dengan Hormat,</p>
                     <p class="mt-1 whitespace-pre-line text-justify" x-text="openingParagraph || 'Paragraf pembuka memo akan tampil di sini.'"></p>
 
-                    <table x-show="memoKind === 'pengajuan'" class="memo-composer-paper-items">
+                    <table x-show="memoKind !== 'pameran'" class="memo-composer-paper-items">
                         <thead>
-                            <tr><th style="width: 20px">No</th><th>Item</th><th style="width: 34px">Jumlah</th><th style="width: 66px">Harga</th><th style="width: 68px">Total</th></tr>
+                            <tr><th style="width: 20px">No</th><th>Item</th><th>Keterangan</th><th style="width: 34px">Qty</th><th style="width: 66px">Harga</th><th style="width: 68px">Total</th></tr>
                         </thead>
                         <tbody>
                             <template x-for="(it, i) in items" :key="i">
                                 <tr>
                                     <td class="text-center" x-text="i + 1"></td>
                                     <td x-text="it.name || 'Nama item'"></td>
+                                    <td class="whitespace-pre-line" x-text="it.description || '-'"></td>
                                     <td class="text-center" x-text="it.qty || '-'"></td>
                                     <td class="text-right" x-text="rupiah(it.unit_price)"></td>
                                     <td class="text-right" x-text="rupiah(sub(it))"></td>
                                 </tr>
                             </template>
-                            <tr><td colspan="4" class="text-right"><strong>Total</strong></td><td class="text-right"><strong x-text="rupiah(total)"></strong></td></tr>
-                            <tr><td colspan="5" class="text-center"><strong>Terbilang: <span x-text="terbilang(total)"></span></strong></td></tr>
+                            <tr class="memo-composer-paper-summary-start">
+                                <td colspan="5"><strong>Subtotal</strong></td>
+                                <td class="text-right"><strong x-text="rupiah(subtotal)"></strong></td>
+                            </tr>
+                            <tr x-show="memoKind !== 'pameran' && ppnEnabled" class="memo-composer-paper-summary-end">
+                                <td colspan="5"><strong>PPN 11%</strong></td>
+                                <td class="text-right"><strong x-text="rupiah(ppnAmount)"></strong></td>
+                            </tr>
+                            <tr><td colspan="5"><strong>Total</strong></td><td class="text-right"><strong x-text="rupiah(total)"></strong></td></tr>
+                            <tr><td colspan="6"><strong>Terbilang: <span x-text="terbilang(total)"></span></strong></td></tr>
                         </tbody>
                     </table>
                     <table x-show="memoKind === 'pameran'" class="memo-composer-paper-items">

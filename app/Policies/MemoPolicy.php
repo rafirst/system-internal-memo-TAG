@@ -27,6 +27,13 @@ class MemoPolicy
 
     public function update(User $user, Memo $memo): bool
     {
+        if (
+            $memo->status === MemoStatus::Denied
+            && $memo->hasPaymentSelectionForApprovalRound($memo->round)
+        ) {
+            return false;
+        }
+
         if ($memo->status === MemoStatus::Pending) {
             return ($memo->submitter_id === $user->id || $user->hasRole('administrator'))
                 && ! $memo->currentApprovals()
@@ -57,7 +64,13 @@ class MemoPolicy
     public function submit(User $user, Memo $memo): bool
     {
         return $memo->submitter_id === $user->id
-            && in_array($memo->status, [MemoStatus::Draft, MemoStatus::Denied], true);
+            && (
+                $memo->status === MemoStatus::Draft
+                || (
+                    $memo->status === MemoStatus::Denied
+                    && ! $memo->hasPaymentSelectionForApprovalRound($memo->round)
+                )
+            );
     }
 
     /** Approve / Deny: hanya role yang sedang mendapat giliran. */
@@ -80,11 +93,60 @@ class MemoPolicy
 
     public function disburse(User $user, Memo $memo): bool
     {
-        return $user->hasRole('admin_keuangan') && $memo->status === MemoStatus::Approved;
+        return $user->hasRole('admin_keuangan')
+            && $memo->status === MemoStatus::Approved
+            && $memo->hasPaymentSelection();
     }
 
     public function uploadRealization(User $user, Memo $memo): bool
     {
         return $memo->submitter_id === $user->id && $memo->status === MemoStatus::Disbursed;
+    }
+
+    public function viewPayment(User $user, Memo $memo): bool
+    {
+        if ($memo->status === MemoStatus::Approved) {
+            return $memo->submitter_id === $user->id
+                || $user->hasRole('administrator')
+                || ($memo->hasPaymentSelection() && $user->hasRole('admin_keuangan'));
+        }
+
+        if ($memo->status === MemoStatus::Denied) {
+            return $memo->submitter_id === $user->id
+                && $memo->hasPaymentSelectionForApprovalRound($memo->round);
+        }
+
+        return in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true)
+            && ($user->hasRole('administrator', 'admin_keuangan') || $memo->submitter_id === $user->id);
+    }
+
+    public function selectPaymentItems(User $user, Memo $memo): bool
+    {
+        return $memo->submitter_id === $user->id
+            && ! $memo->items()->whereHas('payments')->exists()
+            && (
+                ($memo->status === MemoStatus::Approved && ! $memo->hasPaymentSelection())
+                || ($memo->status === MemoStatus::Denied && $memo->hasPaymentSelectionForApprovalRound($memo->round))
+            );
+    }
+
+    public function uploadPaymentProof(User $user, Memo $memo): bool
+    {
+        return $user->hasRole('admin_keuangan')
+            && (
+                ($memo->status === MemoStatus::Approved && $memo->hasPaymentSelection())
+                || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true)
+            );
+    }
+
+    public function createPaymentNote(User $user, Memo $memo): bool
+    {
+        return $this->uploadPaymentProof($user, $memo);
+    }
+
+    public function uploadPaymentDocuments(User $user, Memo $memo): bool
+    {
+        return $memo->submitter_id === $user->id
+            && in_array($memo->status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true);
     }
 }

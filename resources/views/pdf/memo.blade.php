@@ -11,6 +11,7 @@
     $requester = $memo->onBehalfOf ?? $memo->submitter;
     $isPameran = $memo->memo_kind === 'pameran';
     $pameran = $memo->pameran_details ?? [];
+    $latestPaymentSelection = $memo->latestPaymentSelection();
     $requesterStamp = [
         'note' => $memo->submitted_at ? 'Diajukan' : 'Belum diajukan',
         'date' => $memo->submitted_at?->format('d/m/Y'),
@@ -152,21 +153,56 @@
     @endif
 @else
     <table class="items">
-        <tr><th style="width:28px">No</th><th>Item</th><th style="width:50px">Jumlah</th><th style="width:90px">Harga</th><th style="width:110px">Total</th></tr>
+        <tr><th style="width:28px">No</th><th style="width:120px">Item</th><th style="width:110px">Keterangan</th><th style="width:45px">Qty</th><th style="width:85px">Harga</th><th style="width:95px">Total</th></tr>
         @foreach($memo->items as $i)
             <tr>
                 <td class="c">{{ $loop->iteration }}</td>
                 <td>{{ $i->name }}</td>
+                <td style="white-space:pre-line">{{ $i->description ?: '-' }}</td>
                 <td class="c">{{ $i->qty ?? '-' }}</td>
                 <td class="r">{{ Format::rupiah($i->unit_price) }}</td>
                 <td class="r">{{ Format::rupiah($i->subtotal) }}</td>
             </tr>
         @endforeach
+        @if($memo->memo_kind !== 'pameran' && $memo->ppn_enabled)
+            @php
+                $baseSubtotal = (float) $memo->items->sum('subtotal');
+                $ppnAmount = round($baseSubtotal * 0.11, 2);
+            @endphp
+            <tr>
+                <td colspan="5" class="c"><strong>Subtotal</strong></td>
+                <td class="r" style="white-space:nowrap"><strong>{{ Format::rupiah($baseSubtotal) }}</strong></td>
+            </tr>
+            <tr>
+                <td colspan="5" class="c"><strong>PPN 11%</strong></td>
+                <td class="r" style="white-space:nowrap"><strong>{{ Format::rupiah($ppnAmount) }}</strong></td>
+            </tr>
+        @endif
         <tr>
-            <td colspan="4" class="c"><strong>Total</strong></td>
+            <td colspan="5" class="c"><strong>Total</strong></td>
             <td class="r" style="white-space:nowrap"><strong>{{ Format::rupiah($memo->total_amount) }}</strong></td>
         </tr>
-        <tr><td colspan="5" class="c" style="background:#f5f5f5"><strong>Terbilang: {{ Terbilang::rupiah($memo->total_amount) }}</strong></td></tr>
+        <tr><td colspan="6" class="c" style="background:#f5f5f5"><strong>Terbilang: {{ Terbilang::rupiah($memo->total_amount) }}</strong></td></tr>
+    </table>
+@endif
+
+@if($latestPaymentSelection && $latestPaymentSelection['requires_reapproval'])
+    <h3 style="margin:18px 0 6px; font-size:11px; font-weight:bold;">INTERNAL MEMO REVISI — RINCIAN NOMINAL TERBARU</h3>
+    <table class="items">
+        <tr><th style="width:28px">No</th><th>Item</th><th>Keterangan</th><th style="width:45px">Qty</th><th style="width:95px">Nominal Final</th></tr>
+        @foreach($latestPaymentSelection['items'] as $item)
+            <tr>
+                <td class="c">{{ $loop->iteration }}</td>
+                <td>{{ $item['name'] }}</td>
+                <td style="white-space:pre-line">{{ $item['description'] ?: '-' }}</td>
+                <td class="c">{{ $item['quantity'] ?? '-' }}</td>
+                <td class="r">{{ Format::rupiah($item['amount']) }}</td>
+            </tr>
+        @endforeach
+        <tr>
+            <td colspan="4" class="c"><strong>Total Revisi</strong></td>
+            <td class="r"><strong>{{ Format::rupiah($latestPaymentSelection['total']) }}</strong></td>
+        </tr>
     </table>
 @endif
 

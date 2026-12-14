@@ -29,7 +29,9 @@ class DashboardController extends Controller
 
         // Antrian pencairan (Admin Keuangan)
         $toDisburse = $user->hasRole('admin_keuangan')
-            ? Memo::where('status', MemoStatus::Approved->value)->with($with)->latest('approved_at')->get()
+            ? Memo::where('status', MemoStatus::Approved->value)
+                ->whereJsonLength('payment_selections', '>', 0)
+                ->with($with)->latest('approved_at')->get()
             : collect();
 
         // Memo milik sendiri yang butuh tindakan: revisi (denied) atau unggah realisasi (disbursed)

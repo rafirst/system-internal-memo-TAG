@@ -53,7 +53,7 @@ class MemoPolicyTest extends TestCase
             ->assertOk();
 
         $this->post(route('memos.store'), [
-            'memo_kind' => 'pengajuan',
+            'memo_kind' => 'assets',
             'subject' => 'Perlengkapan divisi',
             'opening_paragraph' => 'Dengan Hormat,',
             'memo_date' => '2026-11-16',

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Branch;
 use App\Models\Division;
+use App\Models\Memo;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -12,6 +13,68 @@ use Tests\TestCase;
 class UserManagementTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_administrator_can_view_and_delete_users_but_not_their_own_account(): void
+    {
+        $this->seed();
+
+        $administrator = User::where('username', 'admin')->firstOrFail();
+        $user = User::factory()->create([
+            'name' => 'Pengguna untuk Detail',
+            'username' => 'pengguna.detail',
+            'email' => 'pengguna.detail@example.test',
+        ]);
+
+        $this->actingAs($administrator)
+            ->get(route('admin.users.show', $user))
+            ->assertOk()
+            ->assertSeeText($user->name)
+            ->assertSeeText($user->email);
+
+        $this->get(route('admin.users.index'))
+            ->assertOk()
+            ->assertSee(route('admin.users.show', $user), false)
+            ->assertSee(route('admin.users.destroy', $user), false);
+
+        $this->delete(route('admin.users.destroy', $user))
+            ->assertRedirect(route('admin.users.index'))
+            ->assertSessionHas('success', 'Pengguna berhasil dihapus.');
+
+        $this->assertDatabaseMissing('users', ['id' => $user->id]);
+
+        $this->delete(route('admin.users.destroy', $administrator))
+            ->assertSessionHas('error', 'Tidak bisa menghapus akun Anda sendiri.');
+
+        $this->assertDatabaseHas('users', ['id' => $administrator->id]);
+    }
+
+    public function test_administrator_cannot_delete_users_with_memo_history(): void
+    {
+        $this->seed();
+
+        $administrator = User::where('username', 'admin')->firstOrFail();
+        $user = User::factory()->create([
+            'name' => 'Pengguna dengan Memo',
+            'username' => 'pengguna.memo',
+            'email' => 'pengguna.memo@example.test',
+        ]);
+
+        Memo::create([
+            'submitter_id' => $user->id,
+            'division_id' => Division::where('code', 'MD')->value('id'),
+            'branch_id' => Branch::where('name', 'Palembang')->value('id'),
+            'subject' => 'Memo milik pengguna',
+            'opening_paragraph' => 'Memo untuk menguji perlindungan riwayat.',
+            'memo_date' => now()->toDateString(),
+        ]);
+
+        $this->actingAs($administrator)
+            ->delete(route('admin.users.destroy', $user))
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $this->assertDatabaseHas('users', ['id' => $user->id]);
+    }
 
     public function test_administrator_can_create_users_with_a_unique_username(): void
     {

@@ -68,9 +68,30 @@
     use App\Support\Format;
     use App\Support\Terbilang;
 
+    $paymentPage = $paymentPage ?? false;
     $currentApprovals = $memo->approvals->where('round', $memo->round);
     $isPameran = $memo->memo_kind === 'pameran';
     $pameran = $memo->pameran_details ?? [];
+    $latestPaymentSelection = $memo->latestPaymentSelection();
+    $showRevisedPaymentTable = $paymentPage
+        && $memo->status === MemoStatus::Approved
+        && (bool) data_get($latestPaymentSelection, 'requires_reapproval', false);
+    $paymentTableItems = $showRevisedPaymentTable
+        ? collect(data_get($latestPaymentSelection, 'items', []))->map(function (array $item): object {
+            $quantity = $item['quantity'] ?? null;
+
+            return (object) [
+                'name' => $item['name'],
+                'description' => $item['description'],
+                'qty' => $quantity,
+                'unit_price' => $quantity !== null ? $item['amount'] / $quantity : null,
+                'subtotal' => $item['amount'],
+            ];
+        })
+        : $memo->items;
+    $paymentTableTotal = $showRevisedPaymentTable
+        ? data_get($latestPaymentSelection, 'total')
+        : $memo->total_amount;
     $lastDenied = $memo->status === MemoStatus::Denied
         ? $currentApprovals->first(fn ($approval) => $approval->status === ApprovalStatus::Denied)
         : null;
@@ -209,53 +230,345 @@
                         @endif
                         <p class="mt-2 text-[10px] text-slate-500">Nilai maksimum {{ Format::rupiah($memo->total_amount) }} digunakan sebagai total untuk approval dan pencairan.</p>
                     </div>
+                @endif
+                @if($isPameran)
+                    <div class="border-t border-slate-100 px-3 py-2 sm:px-4">
+                        <h3 class="text-[11px] font-bold text-slate-700">Rincian Pembayaran</h3>
+                    </div>
+                @endif
+                @if($memo->status === MemoStatus::Approved)
+                    <div class="overflow-x-auto px-3 pb-3 sm:px-4">
+                        <table class="memo-detail-table w-full min-w-[560px] text-left text-xs">
+                            <thead>
+                                <tr>
+                                    <th class="w-12 px-3 py-2 text-center">No.</th>
+                                    <th class="px-3 py-2">{{ $showRevisedPaymentTable ? 'Item Pengajuan' : 'Item Pengajuan Pertama' }}</th>
+                                    <th class="px-3 py-2">Keterangan</th>
+                                    <th class="px-3 py-2 text-right">Jumlah</th>
+                                    <th class="px-3 py-2 text-right">Harga Satuan</th>
+                                    <th class="px-3 py-2 text-right">{{ $showRevisedPaymentTable ? 'Total Revisi' : 'Total Awal' }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($paymentTableItems as $item)
+                                    <tr>
+                                        <td class="px-3 py-2 text-center text-slate-500">{{ $loop->iteration }}</td>
+                                        <td class="px-3 py-2 font-medium text-slate-700">{{ $item->name }}</td>
+                                        <td class="whitespace-pre-line px-3 py-2 text-slate-500">{{ $item->description ?: '-' }}</td>
+                                        <td class="px-3 py-2 text-right text-slate-600">{{ $item->qty ?? '—' }}</td>
+                                        <td class="whitespace-nowrap px-3 py-2 text-right text-slate-600">
+                                            {{ $showRevisedPaymentTable && $item->qty === null ? '—' : Format::rupiah($item->unit_price) }}
+                                        </td>
+                                        <td class="whitespace-nowrap px-3 py-2 text-right font-medium text-slate-700">{{ Format::rupiah($item->subtotal) }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <td colspan="5" class="px-3 py-2.5 text-right font-bold text-slate-700">{{ $showRevisedPaymentTable ? 'Total Revisi' : 'Total Memo Awal' }}</td>
+                                    <td class="whitespace-nowrap px-3 py-2.5 text-right font-bold text-slate-800">{{ Format::rupiah($paymentTableTotal) }}</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                    </section>
+                    @can('selectPaymentItems', $memo)
+                        @include('payments.partials.requester-selection')
+                    @endcan
+                    @if($latestPaymentSelection && ! $showRevisedPaymentTable)
+                        @include('payments.partials.selection-summary')
+                    @endif
+                    @can('disburse', $memo)
+                        @include('payments.partials.finance-disbursement')
+                    @endcan
                 @else
+                @can('disburse', $memo)
+                    <form
+                        method="POST"
+                        action="{{ route('memos.disburse', $memo) }}"
+                        enctype="multipart/form-data"
+                        onsubmit="return confirm('Simpan pembayaran item yang dipilih? Memo baru ditandai dicairkan setelah semua item lunas.')"
+                        x-data="{
+                            paymentTotal: 0,
+                            calculatePaymentTotal(form) {
+                                this.paymentTotal = Array.from(form.querySelectorAll('[data-payment-row]')).reduce((total, row) => {
+                                    const checkbox = row.querySelector('[data-payment-checkbox]');
+                                    if (!checkbox || !checkbox.checked || row.dataset.paymentPaid === 'true') {
+                                        return total;
+                                    }
+
+                                    const quantity = row.querySelector('[data-payment-quantity]');
+                                            const amountInput = row.querySelector('[data-payment-amount]');
+                                            const amount = quantity
+                                                ? Number(row.dataset.paymentUnitPrice) * (Number(quantity.value) || 0)
+                                                : amountInput
+                                                    ? Number(amountInput.value) || 0
+                                                    : Number(row.dataset.paymentSubtotal);
+
+                                    return total + amount;
+                                }, 0);
+                            },
+                            formatPaymentCurrency(amount) {
+                                const formattedAmount = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.round(Number(amount) || 0));
+                                return 'Rp ' + formattedAmount + ',-';
+                            },
+                            paymentNumberInWords(number) {
+                                const words = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas'];
+                                const rest = (value) => value > 0 ? ' ' + this.paymentNumberInWords(value) : '';
+                                if (number < 12) return words[number];
+                                if (number < 20) return this.paymentNumberInWords(number - 10) + ' belas';
+                                if (number < 100) return this.paymentNumberInWords(Math.floor(number / 10)) + ' puluh' + rest(number % 10);
+                                if (number < 200) return 'seratus' + rest(number - 100);
+                                if (number < 1000) return this.paymentNumberInWords(Math.floor(number / 100)) + ' ratus' + rest(number % 100);
+                                if (number < 2000) return 'seribu' + rest(number - 1000);
+                                if (number < 1000000) return this.paymentNumberInWords(Math.floor(number / 1000)) + ' ribu' + rest(number % 1000);
+                                if (number < 1000000000) return this.paymentNumberInWords(Math.floor(number / 1000000)) + ' juta' + rest(number % 1000000);
+                                if (number < 1000000000000) return this.paymentNumberInWords(Math.floor(number / 1000000000)) + ' miliar' + rest(number % 1000000000);
+                                return this.paymentNumberInWords(Math.floor(number / 1000000000000)) + ' triliun' + rest(number % 1000000000000);
+                            },
+                            paymentTotalInWords(amount) {
+                                const roundedAmount = Math.round(Number(amount) || 0);
+                                const words = roundedAmount === 0 ? 'nol' : this.paymentNumberInWords(roundedAmount);
+                                return words.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) + ' Rupiah';
+                            }
+                        }"
+                        x-init="calculatePaymentTotal($el)"
+                        @input="calculatePaymentTotal($el)"
+                        @change="calculatePaymentTotal($el)"
+                    >
+                        @csrf
+                        <p class="px-3 pb-2 text-[10px] leading-relaxed text-slate-600 sm:px-4">
+                            Pilih item dan jumlah yang dibayar sekarang. Memo baru berstatus Dicairkan setelah semua item lunas.
+                        </p>
+                @endcan
                 <div class="overflow-x-auto">
+                    @php
+                        $remainingItems = $memo->items->filter(function ($item) {
+                            $paidQuantity = (int) $item->payments->sum('quantity');
+                            $paidAmount = (float) $item->payments->sum('amount');
+
+                            return $item->qty !== null
+                                ? $paidQuantity < (int) $item->qty
+                                : $paidAmount < (float) $item->subtotal;
+                        });
+                    @endphp
                     <table class="memo-detail-table w-full min-w-[560px] text-left text-xs">
                         <thead>
                             <tr>
-                                <th class="w-12 px-3 py-2">No.</th>
-                                <th class="px-3 py-2">Item</th>
-                                <th class="px-3 py-2 text-right">Jumlah</th>
+                                <th class="w-12 px-3 py-2 text-center">No.</th>
+                                <th class="px-3 py-2">Item Pengajuan Pertama</th>
+                                <th class="px-3 py-2">Keterangan</th>
+                                <th class="px-3 py-2 text-right">Sisa Jumlah</th>
                                 <th class="px-3 py-2 text-right">Harga Satuan</th>
-                                <th class="px-3 py-2 text-right">Total</th>
+                                <th class="px-3 py-2 text-right">Sisa Total</th>
                             </tr>
                         </thead>
                         <tbody>
-                            @forelse($memo->items as $item)
-                                <tr class="hover:bg-slate-50">
-                                    <td class="px-3 py-2 text-slate-500">{{ $loop->iteration }}</td>
+                            @forelse($remainingItems as $item)
+                                @php
+                                    $paidQuantity = (int) $item->payments->sum('quantity');
+                                    $paidAmount = (float) $item->payments->sum('amount');
+                                    $remainingQuantity = $item->qty !== null
+                                        ? max(0, (int) $item->qty - $paidQuantity)
+                                        : null;
+                                    $remainingAmount = $item->qty !== null
+                                        ? (float) $item->unit_price * $remainingQuantity
+                                        : max(0, (float) $item->subtotal - $paidAmount);
+                                    $isSelected = in_array($item->id, old('selected_items', []));
+                                @endphp
+                                <tr
+                                    class="hover:bg-slate-50"
+                                    x-data="{ selected: {{ $isSelected ? 'true' : 'false' }} }"
+                                    data-payment-row
+                                    data-payment-unit-price="{{ $item->unit_price }}"
+                                    data-payment-subtotal="{{ $item->subtotal }}"
+                                    data-payment-remaining="{{ $remainingAmount }}"
+                                >
+                                    <td class="px-3 py-2 text-center text-slate-500">
+                                        <span class="inline-flex items-center gap-2">
+                                            @can('disburse', $memo)
+                                                <input
+                                                    type="checkbox"
+                                                    name="selected_items[]"
+                                                    value="{{ $item->id }}"
+                                                    x-model="selected"
+                                                    data-payment-checkbox
+                                                    @checked($isSelected)
+                                                    aria-label="Pilih {{ $item->name }} untuk dibayar"
+                                                    class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                                >
+                                            @endcan
+                                            {{ $loop->iteration }}
+                                        </span>
+                                    </td>
                                     <td class="px-3 py-2 font-medium text-slate-700">{{ $item->name }}</td>
-                                    <td class="px-3 py-2 text-right text-slate-600">{{ $item->qty ?? '—' }}</td>
+                                    <td class="whitespace-pre-line px-3 py-2 text-slate-500">{{ $item->description ?: '-' }}</td>
+                                    <td class="px-3 py-2 text-right text-slate-600">
+                                        @if($item->qty !== null)
+                                            @can('disburse', $memo)
+                                                <label for="quantity-{{ $item->id }}" class="sr-only">Jumlah unit dibayar untuk {{ $item->name }}</label>
+                                                <input id="quantity-{{ $item->id }}" type="number" name="quantities[{{ $item->id }}]" value="{{ old('quantities.'.$item->id, $remainingQuantity) }}" min="1" max="{{ $remainingQuantity }}" x-bind:disabled="!selected" @disabled(! $isSelected) data-payment-quantity class="w-full rounded-md border border-slate-200 px-2 py-1.5 text-right text-xs disabled:bg-slate-50 disabled:text-slate-400">
+                                            @else
+                                                {{ $remainingQuantity }}
+                                            @endcan
+                                        @else
+                                            —
+                                        @endif
+                                    </td>
                                     <td class="whitespace-nowrap px-3 py-2 text-right text-slate-600">{{ Format::rupiah($item->unit_price) }}</td>
-                                    <td class="whitespace-nowrap px-3 py-2 text-right font-medium text-slate-700">{{ Format::rupiah($item->subtotal) }}</td>
+                                    <td class="whitespace-nowrap px-3 py-2 text-right font-medium text-slate-700">
+                                        {{ Format::rupiah($remainingAmount) }}
+                                        @if($item->qty === null)
+                                            @can('disburse', $memo)
+                                                <label for="amount-{{ $item->id }}" class="mt-1 block text-[9px] font-semibold text-slate-500">Nominal dibayar</label>
+                                                <input id="amount-{{ $item->id }}" type="number" name="amounts[{{ $item->id }}]" value="{{ old('amounts.'.$item->id, (int) round($remainingAmount)) }}" min="1" max="{{ (int) round($remainingAmount) }}" step="1" x-bind:disabled="!selected" @disabled(! $isSelected) data-payment-amount class="mt-1 w-full rounded-md border border-slate-200 px-2 py-1.5 text-right text-xs disabled:bg-slate-50 disabled:text-slate-400">
+                                            @endcan
+                                        @endif
+                                    </td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="5" class="px-3 py-8 text-center text-slate-400">Belum ada rincian item.</td>
+                                    <td colspan="6" class="px-3 py-8 text-center text-slate-400">Semua item sudah dibayar.</td>
                                 </tr>
                             @endforelse
                         </tbody>
                         <tfoot class="border-t border-slate-200">
+                            @if($memo->memo_kind !== 'pameran' && $memo->ppn_enabled)
+                                @php
+                                    $baseSubtotal = (float) $memo->items->sum('subtotal');
+                                    $ppnAmount = round($baseSubtotal * 0.11, 2);
+                                @endphp
+                                <tr>
+                                    <td colspan="5" class="px-3 py-2 text-right font-semibold text-slate-700">Subtotal</td>
+                                    <td class="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-800">{{ Format::rupiah($baseSubtotal) }}</td>
+                                </tr>
+                                <tr>
+                                    <td colspan="5" class="px-3 py-2 text-right font-semibold text-slate-700">PPN 11%</td>
+                                    <td class="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-800">{{ Format::rupiah($ppnAmount) }}</td>
+                                </tr>
+                                <tr>
+                                    <td colspan="5" class="px-3 py-2 text-right font-bold text-slate-700">Total</td>
+                                    <td class="whitespace-nowrap px-3 py-2 text-right font-bold text-slate-800">{{ Format::rupiah((float) $memo->total_amount) }}</td>
+                                </tr>
+                            @endif
                             <tr>
-                                <td colspan="4" class="px-3 py-3 text-right font-bold text-slate-700">Total</td>
-                                <td class="whitespace-nowrap px-3 py-3 text-right font-bold text-slate-800">{{ Format::rupiah($memo->total_amount) }}</td>
+                                <td colspan="5" class="px-3 py-3 text-right font-bold text-slate-700">Sisa Total</td>
+                                <td class="whitespace-nowrap px-3 py-3 text-right font-bold text-slate-800">
+                                    @can('disburse', $memo)
+                                        <span x-text="formatPaymentCurrency(paymentTotal)">{{ Format::rupiah(0) }}</span>
+                                    @else
+                                        {{ Format::rupiah($remainingItems->sum(function ($item) {
+                                            $paidQuantity = (int) $item->payments->sum('quantity');
+                                            $paidAmount = (float) $item->payments->sum('amount');
+                                            return $item->qty !== null
+                                                ? (float) $item->unit_price * max(0, (int) $item->qty - $paidQuantity)
+                                                : max(0, (float) $item->subtotal - $paidAmount);
+                                        })) }}
+                                    @endcan
+                                </td>
                             </tr>
                             <tr>
-                                <td colspan="5" class="px-3 py-2.5 text-center text-[10px] font-semibold text-slate-600">
+                                <td colspan="6" class="px-3 py-2.5 text-center text-[10px] font-semibold text-slate-600">
                                     <span class="inline-flex items-center gap-1.5">
                                         <svg class="h-3.5 w-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 12h10M4 17h7"/><circle cx="18" cy="16" r="3"/><path stroke-linecap="round" d="m17 16 1 1 2-2"/></svg>
-                                        Terbilang: {{ Terbilang::rupiah($memo->total_amount) }}
+                                        Terbilang:
+                                        @can('disburse', $memo)
+                                            <span x-text="paymentTotalInWords(paymentTotal)">{{ Terbilang::rupiah(0) }}</span>
+                                        @else
+                                            @php
+                                                $remainingTotal = $remainingItems->sum(function ($item) {
+                                                    $paidQuantity = (int) $item->payments->sum('quantity');
+                                                    $paidAmount = (float) $item->payments->sum('amount');
+                                                    return $item->qty !== null
+                                                        ? (float) $item->unit_price * max(0, (int) $item->qty - $paidQuantity)
+                                                        : max(0, (float) $item->subtotal - $paidAmount);
+                                                });
+                                            @endphp
+                                            {{ Terbilang::rupiah($remainingTotal) }}
+                                        @endcan
                                     </span>
                                 </td>
                             </tr>
                         </tfoot>
                     </table>
                 </div>
-                @endif
+                @can('disburse', $memo)
+                        @can('uploadPaymentProof', $memo)
+                            <div class="border-t border-slate-100 px-3 py-3 sm:px-4">
+                                <label for="payment-proof-files" class="mb-1.5 block text-[11px] font-semibold text-slate-700">Bukti Pembayaran <span class="font-normal text-slate-500">(opsional)</span></label>
+                                <label for="payment-proof-files" x-data="{ paymentProofNames: [] }" class="relative block cursor-pointer rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center transition hover:border-rose-300 hover:bg-rose-50/40">
+                                    <svg class="mx-auto mb-2 h-8 w-8 text-rose-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3" />
+                                    </svg>
+                                    <span class="mb-1 block text-sm font-semibold text-slate-700" x-text="paymentProofNames.length ? 'File siap diunggah' : 'Pilih file untuk diunggah'"></span>
+                                    <span class="block text-[11px] text-slate-500" x-text="paymentProofNames.length ? paymentProofNames.join(', ') : 'Bisa memilih beberapa file sekaligus.'"></span>
+                                    <input id="payment-proof-files" type="file" name="files[]" multiple accept=".jpg,.jpeg,image/jpeg" @change="paymentProofNames = Array.from($event.target.files).map(file => file.name)" class="absolute inset-0 h-full w-full cursor-pointer opacity-0">
+                                </label>
+                                <p class="mt-1 text-[10px] text-slate-500">JPG, JPEG · Maksimal 5 MB per file</p>
+                            </div>
+                        @endcan
+                        <div class="border-t border-slate-100 p-3 sm:px-4">
+                            <button class="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700">Save Payment</button>
+                        </div>
+                    </form>
+                @endcan
             </section>
+                @endif
 
-            @foreach(['supporting' => 'Lampiran Pendukung', 'realization' => 'Bukti Realisasi'] as $type => $title)
+            @if(in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true) && $latestPaymentSelection)
+                @include('payments.partials.selection-summary')
+            @endif
+
+            @if($memo->status === MemoStatus::Denied)
+                @can('selectPaymentItems', $memo)
+                    @include('payments.partials.requester-selection')
+                @endcan
+            @endif
+
+            @if($latestPaymentSelection && $latestPaymentSelection['requires_reapproval'] && $memo->status !== MemoStatus::Approved)
+                <section class="mt-4 overflow-hidden rounded-xl border border-rose-200 bg-white shadow-sm" aria-label="INTERNAL MEMO REVISI">
+                    <div class="border-b border-rose-100 bg-rose-50 px-3 py-3 sm:px-4">
+                        <p class="text-[9px] font-bold uppercase tracking-[.12em] text-rose-700">INTERNAL MEMO REVISI</p>
+                        <h2 class="mt-1 text-xs font-bold text-slate-800">Rincian Nominal Revisi</h2>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="memo-detail-table w-full min-w-[520px] text-left text-xs">
+                            <thead>
+                                <tr>
+                                    <th class="w-12 px-3 py-2 text-center">No.</th>
+                                    <th class="px-3 py-2">Item</th>
+                                    <th class="px-3 py-2">Keterangan</th>
+                                    <th class="w-24 px-3 py-2 text-right">Jumlah</th>
+                                    <th class="w-40 px-3 py-2 text-right">Nominal Final</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($latestPaymentSelection['items'] as $item)
+                                    <tr>
+                                        <td class="px-3 py-2 text-center text-slate-500">{{ $loop->iteration }}</td>
+                                        <td class="px-3 py-2 font-medium text-slate-700">{{ $item['name'] }}</td>
+                                        <td class="whitespace-pre-line px-3 py-2 text-slate-500">{{ $item['description'] ?: '-' }}</td>
+                                        <td class="px-3 py-2 text-right text-slate-600">{{ $item['quantity'] ?? '—' }}</td>
+                                        <td class="whitespace-nowrap px-3 py-2 text-right font-semibold text-slate-700">{{ Format::rupiah($item['amount']) }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <td colspan="4" class="px-3 py-2.5 text-right font-bold text-slate-700">Total Revisi</td>
+                                    <td class="whitespace-nowrap px-3 py-2.5 text-right font-bold text-slate-800">{{ Format::rupiah($latestPaymentSelection['total']) }}</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </section>
+            @endif
+
+            @if($paymentPage || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true))
+                @include('payments.partials.proofs')
+            @endif
+
+            @foreach(['supporting' => 'Lampiran Pendukung', 'payment_invoice' => 'Invoice/Kwitansi Verifikasi'] as $type => $title)
                 @php
                     $files = $memo->attachments->where('type', $type);
                 @endphp
@@ -297,6 +610,10 @@
                     </section>
                 @endif
             @endforeach
+
+            @if($paymentPage)
+                @include('payments.partials.management')
+            @endif
         </div>
 
         <aside class="min-w-0 space-y-3">
@@ -428,29 +745,6 @@
                     </div>
                 @endcan
 
-                @can('disburse', $memo)
-                    <div class="mt-4 border-t border-slate-100 pt-4">
-                        <p class="mb-3 text-[11px] leading-relaxed text-slate-600">
-                            Transfer ke <strong>{{ $memo->bank_name }} {{ $memo->account_number }}</strong>
-                            a.n. <strong>{{ $memo->account_holder }}</strong> sebesar
-                            <strong>{{ Format::rupiah($memo->total_amount) }}</strong>.
-                        </p>
-                        <form method="POST" action="{{ route('memos.disburse', $memo) }}" onsubmit="return confirm('Tandai dana sudah dicairkan?')">@csrf
-                            <button class="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700">Tandai Dana Dicairkan</button>
-                        </form>
-                    </div>
-                @endcan
-
-                @can('uploadRealization', $memo)
-                    <div class="mt-4 border-t border-slate-100 pt-4">
-                        <h3 class="mb-1 text-xs font-bold text-slate-700">Unggah Bukti Realisasi</h3>
-                        <p class="mb-3 text-[10px] leading-relaxed text-slate-500">Unggah invoice atau foto barang/tools yang dibeli untuk menyelesaikan memo.</p>
-                        <form method="POST" action="{{ route('memos.realization', $memo) }}" enctype="multipart/form-data" class="space-y-2">@csrf
-                            <input type="file" name="files[]" multiple required class="w-full text-[10px] text-slate-600" accept=".pdf,.jpg,.jpeg,.png">
-                            <button class="w-full rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700">Unggah &amp; Selesaikan</button>
-                        </form>
-                    </div>
-                @endcan
             </section>
         </aside>
     </div>

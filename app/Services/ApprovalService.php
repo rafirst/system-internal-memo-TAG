@@ -3,10 +3,12 @@
 namespace App\Services;
 
 use App\Enums\ApprovalStatus;
+use App\Enums\MemoKind;
 use App\Enums\MemoStatus;
 use App\Models\Memo;
 use App\Models\MemoApproval;
 use App\Models\MemoAttachment;
+use App\Models\MemoItemPayment;
 use App\Models\User;
 use App\Notifications\MemoNotification;
 use DomainException;
@@ -18,7 +20,7 @@ use Illuminate\Support\Facades\Storage;
 
 /**
  * Seluruh aturan alur memo ada di sini:
- * submit -> approve/deny (berurutan) -> disburse -> complete.
+ * submit -> approve/deny -> verifikasi pengaju -> disburse -> complete.
  * Semua pelanggaran aturan dilempar sebagai DomainException (pesan siap tampil ke user).
  */
 class ApprovalService
@@ -169,14 +171,18 @@ class ApprovalService
                 $this->recipients($memo),
                 $memo,
                 'Memo disetujui seluruhnya',
-                "Memo {$memo->memo_number} telah disetujui seluruhnya dan menunggu pencairan dana."
+                $memo->hasPaymentSelection()
+                    ? "Memo {$memo->memo_number} telah disetujui seluruhnya dan siap diproses oleh Admin Keuangan."
+                    : "Memo {$memo->memo_number} telah disetujui seluruhnya. Silakan verifikasi item dan nominal pembayaran."
             );
-            $this->send(
-                $this->usersWithRole('admin_keuangan'),
-                $memo,
-                'Memo siap dicairkan',
-                "Memo {$memo->memo_number} sudah disetujui seluruhnya dan siap untuk pencairan dana."
-            );
+            if ($memo->hasPaymentSelection()) {
+                $this->send(
+                    $this->usersWithRole('admin_keuangan'),
+                    $memo,
+                    'Memo siap dibayar',
+                    "Memo {$memo->memo_number} sudah disetujui seluruhnya dan siap untuk dibayar."
+                );
+            }
         } else {
             $this->sendInApp(
                 $this->recipients($memo)->reject(fn (User $recipient) => $recipient->is($actor)),
@@ -254,18 +260,188 @@ class ApprovalService
         return $approval;
     }
 
+    /**
+     * @param  array<int, int|string>  $selectedItemIds
+     * @param  array<int|string, int|string>  $quantities
+     * @param  array<int|string, int|string|float>  $amounts
+     */
+    public function submitPaymentSelection(
+        Memo $memo,
+        User $actor,
+        array $selectedItemIds,
+        array $quantities,
+        array $amounts,
+        UploadedFile $invoice,
+    ): Memo {
+        $memo = DB::transaction(function () use ($memo, $actor, $selectedItemIds, $quantities, $amounts, $invoice) {
+            $memo = Memo::with('items')->lockForUpdate()->findOrFail($memo->id);
+
+            if ($memo->submitter_id !== $actor->id) {
+                throw new DomainException('Hanya pengaju yang dapat mengirim verifikasi pembayaran.');
+            }
+            if ($memo->items()->whereHas('payments')->exists()) {
+                throw new DomainException('Verifikasi pembayaran tidak dapat diubah setelah pembayaran dicatat.');
+            }
+
+            $latestSelection = $memo->latestPaymentSelection();
+            $isRejectedPaymentRevision = $memo->status === MemoStatus::Denied
+                && $latestSelection !== null
+                && ($latestSelection['approval_round'] ?? null) === $memo->round;
+            $isInitialPaymentSelection = $memo->status === MemoStatus::Approved
+                && ! $memo->hasPaymentSelection();
+            if (! $isInitialPaymentSelection && ! $isRejectedPaymentRevision) {
+                throw new DomainException('Memo ini belum dapat diverifikasi untuk pembayaran.');
+            }
+
+            $items = $memo->items->keyBy('id');
+            $selectedIds = array_values(array_unique(array_map('intval', $selectedItemIds)));
+            if ($selectedIds === []) {
+                throw new DomainException('Pilih minimal satu item untuk dibayar.');
+            }
+
+            $selectionItems = [];
+            $total = 0.0;
+            foreach ($selectedIds as $itemId) {
+                $item = $items->get($itemId);
+                if (! $item) {
+                    throw new DomainException('Item yang dipilih tidak termasuk dalam memo ini.');
+                }
+
+                $quantity = null;
+                if ($item->qty !== null) {
+                    if (! array_key_exists($itemId, $quantities)) {
+                        throw new DomainException("Masukkan jumlah untuk item {$item->name}.");
+                    }
+
+                    $quantity = (int) $quantities[$itemId];
+                    if ($quantity < 1 || $quantity > (int) $item->qty) {
+                        throw new DomainException("Jumlah item {$item->name} melebihi jumlah pada memo awal.");
+                    }
+                }
+
+                if (! array_key_exists($itemId, $amounts)) {
+                    throw new DomainException("Masukkan nominal final untuk item {$item->name}.");
+                }
+
+                $amount = round((float) $amounts[$itemId], 2);
+                if ($amount < 1) {
+                    throw new DomainException("Nominal final item {$item->name} harus lebih dari 0.");
+                }
+
+                $selectionItems[] = [
+                    'memo_item_id' => $item->id,
+                    'name' => $item->name,
+                    'description' => $item->description,
+                    'quantity' => $quantity,
+                    'amount' => $amount,
+                ];
+                $total += $amount;
+            }
+
+            $total = round($total, 2);
+            $requiresReapproval = $total > (float) $memo->total_amount;
+            $revision = collect($memo->payment_selections ?? [])
+                ->max('revision') + 1;
+            $nextApprovalRound = $requiresReapproval ? $memo->round + 1 : null;
+            $selections = $memo->payment_selections ?? [];
+            $selections[] = [
+                'revision' => $revision,
+                'approval_round' => $nextApprovalRound,
+                'requires_reapproval' => $requiresReapproval,
+                'submitted_at' => now()->toIso8601String(),
+                'submitted_by' => $actor->id,
+                'total' => $total,
+                'items' => $selectionItems,
+            ];
+
+            $attributes = [
+                'payment_selections' => $selections,
+                'status' => MemoStatus::Approved,
+                'current_step' => null,
+                'approved_at' => now(),
+            ];
+
+            if ($requiresReapproval) {
+                $approvers = $this->selectedApprovers($memo);
+                foreach ($approvers as $index => $approver) {
+                    MemoApproval::create([
+                        'memo_id' => $memo->id,
+                        'round' => $nextApprovalRound,
+                        'step_order' => $index + 1,
+                        'assigned_approver_id' => $approver->id,
+                        'approver_role_id' => $approver->role_id,
+                        'status' => $index === 0 ? ApprovalStatus::Pending : ApprovalStatus::Waiting,
+                    ]);
+                }
+
+                $attributes = [
+                    ...$attributes,
+                    'status' => MemoStatus::Pending,
+                    'current_step' => 1,
+                    'round' => $nextApprovalRound,
+                    'submitted_at' => now(),
+                    'approved_at' => null,
+                ];
+            }
+
+            $memo->update($attributes);
+            $this->attach($memo, [$invoice], 'payment_invoice', $actor);
+
+            return $memo;
+        });
+
+        if ($memo->status === MemoStatus::Pending) {
+            $this->notifyCurrentApprovers($memo);
+        } else {
+            $this->send(
+                $this->usersWithRole('admin_keuangan'),
+                $memo,
+                'Verifikasi pembayaran siap diproses',
+                "Pengaju telah mengirim nominal pembayaran untuk memo {$memo->memo_number}. Silakan proses pembayaran."
+            );
+        }
+
+        return $memo;
+    }
+
     // ------------------------------------------------- PENCAIRAN & REALISASI
 
+    /**
+     * Catat seluruh pembayaran yang sudah diverifikasi pengaju.
+     */
     public function disburse(Memo $memo, User $actor): Memo
     {
         $memo = DB::transaction(function () use ($memo, $actor) {
-            $memo = Memo::lockForUpdate()->findOrFail($memo->id);
+            $memo = Memo::with('items')->lockForUpdate()->findOrFail($memo->id);
 
             if (! $actor->hasRole('admin_keuangan')) {
                 throw new DomainException('Hanya Admin Keuangan yang dapat mencairkan dana.');
             }
             if ($memo->status !== MemoStatus::Approved) {
-                throw new DomainException('Hanya memo berstatus Approved yang dapat dicairkan.');
+                throw new DomainException('Pembayaran hanya dapat dicatat pada memo berstatus Approved.');
+            }
+
+            $selection = $memo->latestPaymentSelection();
+            if ($selection === null) {
+                throw new DomainException('Pengaju belum mengirim verifikasi nominal pembayaran.');
+            }
+            if ($memo->items()->whereHas('payments')->exists()) {
+                throw new DomainException('Pembayaran untuk memo ini sudah pernah dicatat.');
+            }
+
+            $itemsById = $memo->items->keyBy('id');
+            foreach ($selection['items'] as $selectedItem) {
+                $item = $itemsById->get($selectedItem['memo_item_id']);
+                if (! $item) {
+                    throw new DomainException('Rincian pembayaran tidak lagi sesuai dengan item memo.');
+                }
+
+                MemoItemPayment::create([
+                    'memo_item_id' => $item->id,
+                    'user_id' => $actor->id,
+                    'quantity' => $selectedItem['quantity'],
+                    'amount' => $selectedItem['amount'],
+                ]);
             }
 
             $memo->update([
@@ -405,6 +581,26 @@ class ApprovalService
             }
 
             $approvers->push($approver);
+        }
+
+        $requiredLabels = MemoKind::approverLabelsFor((string) $memo->memo_kind);
+        if ($requiredLabels === []) {
+            return $approvers;
+        }
+
+        $matchedLabels = [];
+        foreach ($approvers as $approver) {
+            foreach (MemoKind::approverLabelsForUser($approver) as $label) {
+                if (in_array($label, $requiredLabels, true) && ! in_array($label, $matchedLabels, true)) {
+                    $matchedLabels[] = $label;
+                    break;
+                }
+            }
+        }
+        sort($requiredLabels);
+        sort($matchedLabels);
+        if ($requiredLabels === [] || $matchedLabels !== $requiredLabels || $approvers->count() !== count($requiredLabels)) {
+            throw new DomainException('Daftar approver tidak sesuai dengan kategori memo.');
         }
 
         return $approvers;

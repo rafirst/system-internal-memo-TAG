@@ -233,6 +233,10 @@
                             <span class="sidebar-link-label">Pengajuan</span>
                         </a>
                     @endcan
+                    <a href="{{ route('payments.index') }}" @click="mobileMenuOpen = false" class="sidebar-link {{ request()->routeIs('payments.*') ? 'is-active' : '' }}" title="Pembayaran">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" d="M3 10h18m-14 5h4"/></svg>
+                        <span class="sidebar-link-label">Pembayaran</span>
+                    </a>
                     <a href="{{ route('notifications.index') }}" @click="mobileMenuOpen = false" class="sidebar-link {{ request()->routeIs('notifications.*') ? 'is-active' : '' }}" title="Notifikasi">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
                         <span class="sidebar-link-label">Notifikasi</span>
@@ -257,6 +261,9 @@
             <div class="content-shell">
                 @if(session('success'))
                     <div class="mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">{{ session('success') }}</div>
+                @endif
+                @if(session('danger'))
+                    <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{{ session('danger') }}</div>
                 @endif
                 @if(session('error'))
                     <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{{ session('error') }}</div>

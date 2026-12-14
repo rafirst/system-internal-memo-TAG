@@ -15,12 +15,17 @@ class RoleSeeder extends Seeder
             'spv' => 'Supervisor',
             'admin_keuangan' => 'Admin Keuangan',
             'admin_finance' => 'Admin Finance',
+            'finance' => 'FINANCE',
+            'hr' => 'HR',
+            'ga' => 'GA',
+            'stock_ho' => 'STOCK HO',
             'adh' => 'ADH',
             'admin_kontrak' => 'Admin Kontrak',
             'hrd' => 'HRD',
             'audit' => 'Audit',
             'kepala_cabang' => 'Kepala Cabang',
-            'direksi' => 'Direksi',
+            'direktur' => 'Direktur',
+            'admin' => 'Admin',
         ];
 
         foreach ($roles as $slug => $label) {
