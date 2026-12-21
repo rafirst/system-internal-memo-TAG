@@ -8,6 +8,7 @@ use App\Models\Memo;
 use App\Models\MemoSequence;
 use App\Models\User;
 use App\Services\ApprovalService;
+use App\Services\MemoNumberGenerator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -15,6 +16,21 @@ use Tests\TestCase;
 class MemoNumberReuseTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_memo_number_sequence_is_independent_for_each_division(): void
+    {
+        $marcomm = Division::create(['name' => 'Marcomm', 'code' => 'MD']);
+        $sales = Division::create(['name' => 'Sales', 'code' => 'SALES']);
+        $generator = app(MemoNumberGenerator::class);
+        $date = new \DateTimeImmutable('2026-11-26');
+
+        $this->assertSame('001/MD-TAG/XI/2026', $generator->generate($marcomm, $date));
+        $this->assertSame('001/SALES-TAG/XI/2026', $generator->generate($sales, $date));
+        $this->assertSame('002/MD-TAG/XI/2026', $generator->generate($marcomm, $date));
+
+        $this->assertSame(2, MemoSequence::where('division_id', $marcomm->id)->value('last_number'));
+        $this->assertSame(1, MemoSequence::where('division_id', $sales->id)->value('last_number'));
+    }
 
     public function test_deleting_the_latest_memo_releases_its_number_for_the_next_submission(): void
     {

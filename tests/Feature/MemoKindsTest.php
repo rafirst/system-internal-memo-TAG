@@ -73,15 +73,26 @@ class MemoKindsTest extends TestCase
         $this->assertContains(MemoKind::Pengajuan, MemoKind::availableForSubmitter($administrator));
         $this->assertContains(MemoKind::OperationalSales, MemoKind::availableForSubmitter($administrator));
         $this->assertContains(MemoKind::OperationalAfterSales, MemoKind::availableForSubmitter($administrator));
+        $this->assertContains(MemoKind::GASales, MemoKind::availableForSubmitter($administrator));
+        $this->assertContains(MemoKind::GAAfterSales, MemoKind::availableForSubmitter($administrator));
         $this->assertNotContains(MemoKind::Pembatalan, MemoKind::availableForSubmitter($administrator));
         $this->assertNotContains(MemoKind::HO, MemoKind::availableForSubmitter($branchUser));
         $this->assertContains(MemoKind::GASales, MemoKind::availableForSubmitter($gaUser));
         $this->assertContains(MemoKind::GAAfterSales, MemoKind::availableForSubmitter($hrdUser));
+        foreach (['administrator', 'admin', 'admin_keuangan', 'admin_finance', 'admin_kontrak'] as $adminRole) {
+            $adminUser = new User;
+            $adminUser->setRelation('role', new Role(['slug' => $adminRole]));
+
+            $this->assertContains(MemoKind::GASales, MemoKind::availableForSubmitter($adminUser));
+            $this->assertContains(MemoKind::GAAfterSales, MemoKind::availableForSubmitter($adminUser));
+        }
         $this->assertSame(
             [
                 MemoKind::Pengajuan,
                 MemoKind::OperationalSales,
                 MemoKind::OperationalAfterSales,
+                MemoKind::GASales,
+                MemoKind::GAAfterSales,
                 MemoKind::Pembatalan,
             ],
             MemoKind::availableForSubmitter($stockUser),
@@ -112,13 +123,15 @@ class MemoKindsTest extends TestCase
         }
     }
 
-    public function test_stock_ho_user_sees_general_admin_categories_and_pembatalan_only(): void
+    public function test_stock_ho_user_sees_and_can_submit_ga_categories(): void
     {
         Role::firstOrCreate(['slug' => 'direksi'], [
             'name' => 'Direksi',
             'label' => 'Direksi',
         ]);
         $this->seed();
+        $division = Division::create(['code' => 'SALES', 'name' => 'Sales']);
+        $branch = Branch::where('name', 'Head Office')->firstOrFail();
 
         $stockUser = User::create([
             'name' => 'Admin Stock',
@@ -126,7 +139,8 @@ class MemoKindsTest extends TestCase
             'email' => 'admin.stock.categories@example.test',
             'password' => 'password',
             'role_id' => Role::where('slug', 'stock_ho')->value('id'),
-            'branch_id' => Branch::where('name', 'Head Office')->value('id'),
+            'division_id' => $division->id,
+            'branch_id' => $branch->id,
             'office_type' => 'head_office',
             'is_active' => true,
         ]);
@@ -137,12 +151,40 @@ class MemoKindsTest extends TestCase
             ->assertSee('value="pengajuan perlengkapan kantor"', false)
             ->assertSee('value="operational_sales"', false)
             ->assertSee('value="operational_after_sales"', false)
+            ->assertSee('value="ga_sales"', false)
+            ->assertSee('value="ga_after_sales"', false)
             ->assertSee('value="pembatalan"', false)
             ->assertSee('value="HO"', false)
-            ->assertDontSee('value="ga_sales"', false)
-            ->assertDontSee('value="ga_after_sales"', false)
             ->assertDontSee('value="pameran"', false)
             ->assertDontSee('value="CR"', false);
+
+        foreach ([MemoKind::GASales, MemoKind::GAAfterSales] as $memoKind) {
+            $subject = 'Permohonan '.$memoKind->value;
+
+            $this->actingAs($stockUser)
+                ->post(route('memos.store'), [
+                    'division_id' => $division->id,
+                    'branch_id' => $branch->id,
+                    'memo_kind' => $memoKind->value,
+                    'subject' => $subject,
+                    'opening_paragraph' => 'Rincian kebutuhan.',
+                    'memo_date' => '2026-12-21',
+                    'bank_name' => 'BCA',
+                    'account_number' => '123456',
+                    'account_holder' => 'PT Tunas Auto Graha',
+                    'items' => [
+                        ['name' => 'Barang '.$memoKind->value, 'qty' => 1, 'unit_price' => 100000],
+                    ],
+                    'action' => 'draft',
+                ])
+                ->assertRedirect();
+
+            $this->assertDatabaseHas('memos', [
+                'submitter_id' => $stockUser->id,
+                'memo_kind' => $memoKind->value,
+                'subject' => $subject,
+            ]);
+        }
     }
 
     public function test_category_options_and_server_validation_follow_submitter_role(): void
@@ -401,6 +443,8 @@ class MemoKindsTest extends TestCase
             MemoKind::Pengajuan->value,
             'operational_sales',
             'operational_after_sales',
+            MemoKind::GASales->value,
+            MemoKind::GAAfterSales->value,
             'HO',
         ];
 
@@ -412,8 +456,8 @@ class MemoKindsTest extends TestCase
             ->assertSeeText('Operational - Sales')
             ->assertSee('value="operational_after_sales"', false)
             ->assertSeeText('Operational - After Sales')
-            ->assertDontSee('value="ga_sales"', false)
-            ->assertDontSee('value="ga_after_sales"', false)
+            ->assertSee('value="ga_sales"', false)
+            ->assertSee('value="ga_after_sales"', false)
             ->assertDontSee('value="pembatalan"', false)
             ->assertSee('value="HO"', false)
             ->assertSeeText('HO');

@@ -91,15 +91,10 @@ enum MemoKind: string
     public function canBeSubmittedBy(User $user): bool
     {
         return match ($this) {
-            self::Pengajuan, self::OperationalSales, self::OperationalAfterSales => $user->hasRole(
-                'administrator',
-                'admin',
-                'admin_keuangan',
-                'admin_finance',
-                'admin_kontrak',
-                'stock_ho',
-            ) || self::isCrOrConciergeUser($user),
-            self::GASales, self::GAAfterSales => $user->hasRole('ga', 'hrd'),
+            self::Pengajuan, self::OperationalSales, self::OperationalAfterSales => self::isAdminSubmitter($user)
+                || $user->hasRole('stock_ho')
+                || self::isCrOrConciergeUser($user),
+            self::GASales, self::GAAfterSales => self::isAdminSubmitter($user) || $user->hasRole('ga', 'hrd'),
             self::Pembatalan => $user->hasRole('stock_ho'),
             self::HO => self::isHeadOfficeUser($user),
             self::Pameran => self::isMarcommUser($user),
@@ -119,6 +114,18 @@ enum MemoKind: string
     {
         return $user->office_type === 'head_office'
             || strtolower(trim((string) $user->branch?->name)) === 'head office';
+    }
+
+    private static function isAdminSubmitter(User $user): bool
+    {
+        return $user->hasRole(
+            'administrator',
+            'admin',
+            'admin_keuangan',
+            'admin_finance',
+            'admin_kontrak',
+            'stock_ho',
+        );
     }
 
     private static function isMarcommUser(User $user): bool
