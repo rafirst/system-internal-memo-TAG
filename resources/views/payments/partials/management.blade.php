@@ -1,5 +1,6 @@
+  {{-- 
 <section class="rounded-xl border border-slate-100 bg-white p-3 shadow-sm sm:p-4" aria-label="Catatan Keuangan">
-    <h2 class="flex items-center gap-2 text-xs font-bold text-slate-800">
+  <h2 class="flex items-center gap-2 text-xs font-bold text-slate-800">
         <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 3h7l5 5v13H5V3h2Zm7 0v5h5M8 13h8m-8 4h8"/></svg>
         </span>
@@ -21,8 +22,9 @@
                 Belum ada catatan dari keuangan.
             </div>
         @endforelse
-    </div>
+    </div> --}}
 
+    {{--
     @can('createPaymentNote', $memo)
         <form method="POST" action="{{ route('payments.notes.store', $memo) }}" class="mt-4 border-t border-slate-100 pt-3">
             @csrf
@@ -40,4 +42,6 @@
             </div>
         </form>
     @endcan
+    
 </section>
+--}}

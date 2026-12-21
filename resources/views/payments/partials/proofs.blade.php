@@ -6,26 +6,6 @@
         Bukti Pembayaran
     </h2>
 
-    @can('uploadPaymentDocuments', $memo)
-        @cannot('uploadRealization', $memo)
-            @if($memo->status !== \App\Enums\MemoStatus::Completed)
-            <form method="POST" action="{{ route('payments.documents.store', $memo) }}" enctype="multipart/form-data" class="mt-3">
-            @csrf
-            <label for="payment-document-files" class="block cursor-pointer rounded-lg border border-dashed border-slate-300 bg-slate-50/50 px-3 py-4 text-center transition hover:border-rose-300 hover:bg-rose-50/30">
-                <svg class="mx-auto h-7 w-7 text-rose-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-                <span class="mt-1 block text-xs font-semibold text-slate-800">Upload Berkas yang Diminta</span>
-                <span class="mt-1 block text-[10px] text-slate-500">JPG, JPEG · Maksimal 5 MB per file</span>
-                <input id="payment-document-files" type="file" name="files[]" multiple required accept=".jpg,.jpeg,image/jpeg" class="mx-auto mt-3 block w-full max-w-[250px] text-[10px] text-slate-500 file:mr-2 file:rounded-md file:border-0 file:bg-white file:px-2 file:py-1 file:text-[10px] file:font-semibold file:text-slate-700">
-            </label>
-            <button class="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-rose-700 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-rose-800">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-                Kirim Berkas
-            </button>
-            </form>
-            @endif
-        @endcannot
-    @endcan
-
     <div class="mt-4 border-t border-slate-100 pt-4">
         <h3 class="mb-2 text-xs font-bold text-slate-800">Dokumen Tersimpan</h3>
         <div class="space-y-2">
@@ -66,7 +46,7 @@
             <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
                 <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
             </span>
-            Bukti Kwitansi
+            Bukti Barang
         </h2>
 
         @can('uploadRealization', $memo)

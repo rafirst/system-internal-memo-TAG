@@ -38,7 +38,7 @@ class PaymentController extends Controller
         $memos = Memo::query()
             ->whereIn('status', [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed])
             ->when(
-                $user->hasRole('admin_keuangan'),
+                $user->isFinance(),
                 fn ($query) => $query->where(function ($approvedQuery): void {
                     $approvedQuery->whereIn('status', [MemoStatus::Disbursed, MemoStatus::Completed])
                         ->orWhere(fn ($query) => $query
@@ -47,7 +47,18 @@ class PaymentController extends Controller
                 }),
             )
             ->when(
-                ! $user->hasRole('administrator', 'admin_keuangan'),
+                $user->isAdh(),
+                fn ($query) => $query
+                    ->where('branch_id', $user->branch_id)
+                    ->where(fn ($branchQuery) => $branchQuery
+                        ->where(fn ($approvedQuery) => $approvedQuery
+                            ->where('status', MemoStatus::Approved)
+                            ->where('payment_location', 'branch')
+                            ->whereNotNull('payment_location_selected_by'))
+                        ->orWhereIn('status', [MemoStatus::Disbursed, MemoStatus::Completed])),
+            )
+            ->when(
+                ! $user->hasRole('administrator') && ! $user->isFinance() && ! $user->isAdh(),
                 fn ($query) => $query->where('submitter_id', $user->id),
             )
             ->when($filters['division_id'] ?? null, fn ($query, $divisionId) => $query->where('division_id', $divisionId))
@@ -147,6 +158,29 @@ class PaymentController extends Controller
             ->with('success', 'Verifikasi nominal tersimpan dan diteruskan ke Admin Keuangan.');
     }
 
+    public function storeLocation(Request $request, Memo $memo): RedirectResponse
+    {
+        Gate::authorize('selectPaymentLocation', $memo);
+
+        $data = $request->validate([
+            'payment_location' => ['required', 'string', 'in:branch'],
+        ]);
+
+        if ($memo->disbursed_at !== null) {
+            return redirect()->route('payments.show', $memo)
+                ->with('error', 'Lokasi pembayaran tidak dapat diubah setelah dicairkan.');
+        }
+
+        $memo->update([
+            'payment_location' => $data['payment_location'],
+            'payment_location_selected_by' => $request->user()->id,
+            'payment_location_selected_at' => now(),
+        ]);
+
+        return redirect()->route('payments.show', $memo)
+            ->with('success', 'Lokasi pembayaran berhasil diteruskan ke ADH.');
+    }
+
     public function storeNote(Request $request, Memo $memo): RedirectResponse
     {
         Gate::authorize('createPaymentNote', $memo);
@@ -160,31 +194,5 @@ class PaymentController extends Controller
         ]);
 
         return redirect()->route('payments.show', $memo)->with('success', 'Catatan berhasil dikirim ke pengaju.');
-    }
-
-    public function uploadProof(Request $request, Memo $memo): RedirectResponse
-    {
-        Gate::authorize('uploadPaymentProof', $memo);
-        $data = $request->validate([
-            'files' => ['required', 'array', 'min:1', 'max:10'],
-            'files.*' => ['file', 'mimes:jpg,jpeg', 'max:5120'],
-        ]);
-
-        $this->service->attach($memo, $data['files'], 'payment_proof', $request->user());
-
-        return redirect()->route('payments.show', $memo)->with('success', 'Bukti pembayaran berhasil diunggah.');
-    }
-
-    public function uploadDocuments(Request $request, Memo $memo): RedirectResponse
-    {
-        Gate::authorize('uploadPaymentDocuments', $memo);
-        $data = $request->validate([
-            'files' => ['required', 'array', 'min:1', 'max:10'],
-            'files.*' => ['file', 'mimes:jpg,jpeg', 'max:5120'],
-        ]);
-
-        $this->service->attach($memo, $data['files'], 'payment_document', $request->user());
-
-        return redirect()->route('payments.show', $memo)->with('success', 'Berkas berhasil dikirim ke bagian keuangan.');
     }
 }

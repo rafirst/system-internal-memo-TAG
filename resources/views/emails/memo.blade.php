@@ -1,11 +1,28 @@
 @php
     use App\Enums\ApprovalStatus;
+    use App\Enums\MemoKind;
     use App\Support\Format;
     use App\Support\Terbilang;
 
     $approvals = $memo->currentApprovals->sortBy('step_order')->values();
     $approvalSignatures = $approvals;
     $requester = $memo->onBehalfOf ?? $memo->submitter;
+    $isHeadOfficePengajuan = $memo->memo_kind === MemoKind::Pengajuan->value;
+    $hasHeadOfficePengajuanApprover = $isHeadOfficePengajuan && $approvals->contains(function ($approval): bool {
+        $approver = $approval->assignedApprover ?? $approval->actor;
+
+        return $approver !== null && MemoKind::isHeadOfficeUser($approver);
+    });
+    $approvalSignatureLabel = function ($approval, bool $isLast) use ($hasHeadOfficePengajuanApprover): string {
+        $approver = $approval->assignedApprover ?? $approval->actor;
+        if ($hasHeadOfficePengajuanApprover && $approver && MemoKind::isHeadOfficeUser($approver)) {
+            return MemoKind::headOfficePengajuanSignaturePriority($approval->approverRole->slug) === 2
+                ? 'Menyetujui,'
+                : 'Mengetahui,';
+        }
+
+        return $isLast ? 'Menyetujui,' : 'Mengetahui,';
+    };
     $logoPath = public_path('assets/images/Logo-TAG.png');
     if (! is_file($logoPath)) {
         $logoPath = public_path('assets/images/Logo-TAG-white.png');
@@ -131,11 +148,15 @@
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;border-collapse:collapse;text-align:center;">
                                 <tr>
                                     <td style="padding:5px 3px;font-size:12px;">Hormat saya,</td>
-                                    @if($approvalSignatures->count() === 1)
+                                    @if($hasHeadOfficePengajuanApprover)
+                                        @foreach($approvalSignatures as $approval)
+                                            <td style="padding:5px 3px;font-size:12px;">{{ $approvalSignatureLabel($approval, $loop->last) }}</td>
+                                        @endforeach
+                                    @elseif($approvalSignatures->count() === 1)
                                         <td style="padding:5px 3px;font-size:12px;">Menyetujui,</td>
                                     @elseif($approvalSignatures->count() > 1)
                                         <td colspan="{{ $approvalSignatures->count() - 1 }}" style="padding:5px 3px;font-size:12px;">Mengetahui,</td>
-                                            <td style="padding:5px 3px;font-size:12px;">Menyetujui,</td>
+                                        <td style="padding:5px 3px;font-size:12px;">Menyetujui,</td>
                                     @endif
                                 </tr>
                                 <tr>

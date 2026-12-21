@@ -29,10 +29,25 @@ class MemoRequest extends FormRequest
     {
         $validator->after(function (Validator $validator): void {
             $memo = $this->route('memo');
-            $isHeadOfficeUser = strtolower(trim((string) $this->user()?->branch?->name)) === 'head office';
+            $currentUser = $this->user();
+            $submitter = $memo?->submitter ?? $currentUser;
+            $memoKind = (string) $this->input('memo_kind');
+            $selectedMemoKind = MemoKind::tryFrom($memoKind);
+            $isExistingMemoKind = $memo && $memo->memo_kind === $memoKind;
+
+            if (
+                $selectedMemoKind
+                && $submitter instanceof User
+                && ! $selectedMemoKind->canBeSubmittedBy($submitter)
+                && ! $isExistingMemoKind
+            ) {
+                $validator->errors()->add('memo_kind', 'Akun Anda tidak diizinkan mengajukan jenis memo ini.');
+            }
+
+            $isHeadOfficeUser = $submitter instanceof User && MemoKind::isHeadOfficeUser($submitter);
             $isExistingHoMemo = $memo && $memo->memo_kind === MemoKind::HO->value;
 
-            if ($this->input('memo_kind') === MemoKind::HO->value && ! $isHeadOfficeUser && ! $isExistingHoMemo) {
+            if ($memoKind === MemoKind::HO->value && ! $isHeadOfficeUser && ! $isExistingHoMemo) {
                 $validator->errors()->add('memo_kind', 'Kategori HO hanya tersedia untuk user cabang Head Office.');
             }
 
@@ -43,8 +58,9 @@ class MemoRequest extends FormRequest
                 return;
             }
 
-            $memoKind = (string) $this->input('memo_kind');
-            $requiredLabels = MemoKind::approverLabelsFor($memoKind);
+            $requiredLabels = $submitter instanceof User
+                ? MemoKind::approverLabelsForSubmitter($memoKind, $submitter)
+                : MemoKind::approverLabelsFor($memoKind);
             $approverIds = array_map('intval', (array) $this->input('approver_ids', []));
 
             if ($requiredLabels === []) {
@@ -53,14 +69,13 @@ class MemoRequest extends FormRequest
                 return;
             }
 
-            $users = User::with('role')
+            $users = User::with(['role', 'division'])
                 ->whereIn('id', $approverIds)
                 ->where('is_active', true)
                 ->get()
                 ->keyBy('id');
-            $currentUser = $this->user();
             $branchScopedLabels = ['ADH', 'ADH CABANG', 'KEPALA CABANG', 'KEPALA BENGKEL', 'KACAB', 'KABENG'];
-            $mustMatchBranch = $currentUser?->branch_id !== null;
+            $mustMatchBranch = $submitter?->branch_id !== null;
 
             $matchedLabels = [];
             foreach ($approverIds as $approverId) {
@@ -76,7 +91,7 @@ class MemoRequest extends FormRequest
                         if (
                             $mustMatchBranch
                             && in_array($label, $branchScopedLabels, true)
-                            && $user->branch_id !== $currentUser->branch_id
+                            && $user->branch_id !== $submitter->branch_id
                         ) {
                             $validator->errors()->add(
                                 'approver_ids',
@@ -106,35 +121,30 @@ class MemoRequest extends FormRequest
     public function rules(): array
     {
         $memo = $this->route('memo');
+        $currentUser = $this->user();
+        $submitter = $memo?->submitter ?? $currentUser;
+        $allowedMemoKindValues = $submitter instanceof User
+            ? array_map(
+                fn (MemoKind $memoKind): string => $memoKind->value,
+                MemoKind::availableForSubmitter($submitter),
+            )
+            : array_map(fn (MemoKind $memoKind): string => $memoKind->value, MemoKind::cases());
+
+        if ($memo && ! in_array($memo->memo_kind, $allowedMemoKindValues, true)) {
+            $allowedMemoKindValues[] = $memo->memo_kind;
+        }
+
         $memoKindRules = [
             'required',
             'string',
-            Rule::in(array_map(
-                fn (MemoKind $memoKind): string => $memoKind->value,
-                MemoKind::cases(),
-            )),
+            Rule::in($allowedMemoKindValues),
         ];
 
-        if (! $memo) {
-            $memoKindRules[] = Rule::notIn([MemoKind::Pengajuan->value]);
-        }
-
         return [
-            'division_id' => [
-                Rule::requiredIf(fn (): bool => $this->user()?->hasRole('administrator') && $this->isMethod('post')),
-                'nullable',
-                'exists:divisions,id',
-            ],
-            'branch_id' => [
-                Rule::requiredIf(fn (): bool => $this->user()?->hasRole('administrator') && $this->isMethod('post')),
-                'nullable',
-                'exists:branches,id',
-            ],
             'memo_kind' => $memoKindRules,
             'ppn_enabled' => ['nullable', 'boolean'],
             'subject' => ['required', 'string', 'max:255'],
             'opening_paragraph' => ['required', 'string'],
-            'memo_date' => ['required', 'date'],
             'bank_name' => ['nullable', 'string', 'max:100'],
             'account_number' => ['nullable', 'string', 'max:100'],
             'account_holder' => ['nullable', 'string', 'max:150'],
@@ -191,7 +201,6 @@ class MemoRequest extends FormRequest
         return [
             'subject' => 'Hal',
             'opening_paragraph' => 'Paragraf pembuka',
-            'memo_date' => 'Tanggal memo',
             'items.*.name' => 'Nama item',
             'items.*.description' => 'Keterangan item',
             'items.*.qty' => 'Jumlah',

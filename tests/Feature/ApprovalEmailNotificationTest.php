@@ -90,6 +90,7 @@ class ApprovalEmailNotificationTest extends TestCase
         $this->assertNotificationSentTo($supervisor, 'Memo disetujui seluruhnya');
         Notification::assertNotSentTo($finance, MemoNotification::class, fn (MemoNotification $notification) => $notification->title === 'Memo siap dibayar');
 
+        $memo->update(['branch_id' => Branch::where('name', 'Head Office')->value('id')]);
         Storage::fake('local');
         $itemId = $memo->items()->value('id');
         $service->submitPaymentSelection(
@@ -102,6 +103,11 @@ class ApprovalEmailNotificationTest extends TestCase
         );
         $this->assertNotificationSentTo($finance, 'Verifikasi pembayaran siap diproses');
 
+        $memo->update([
+            'payment_location' => 'head_office',
+            'payment_location_selected_by' => $finance->id,
+            'payment_location_selected_at' => now(),
+        ]);
         $service->disburse($memo->fresh(), $finance);
         $this->assertNotificationSentTo($staff, 'Dana telah dicairkan');
         $this->assertNotificationSentTo($supervisor, 'Dana telah dicairkan');

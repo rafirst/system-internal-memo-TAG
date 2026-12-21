@@ -1,14 +1,61 @@
 @php
     use App\Enums\ApprovalStatus;
+    use App\Enums\MemoKind;
     use App\Enums\MemoStatus;
     use App\Support\Format;
     use App\Support\Terbilang;
 
     $approvals = $memo->approvals->where('round', $memo->round)->sortBy('step_order')->values();
     $approvalSignatures = $approvals;
-    $last = $approvalSignatures->last();
-    $middle = $approvalSignatures->slice(0, max($approvalSignatures->count() - 1, 0));
     $requester = $memo->onBehalfOf ?? $memo->submitter;
+    $requesterIsHeadOffice = MemoKind::isHeadOfficeUser($requester);
+    $branchApprovals = $approvals->filter(function ($approval): bool {
+        $approver = $approval->assignedApprover ?? $approval->actor;
+
+        return $approver === null || ! MemoKind::isHeadOfficeUser($approver);
+    })->values();
+    $headOfficeApprovals = $approvals->filter(function ($approval): bool {
+        $approver = $approval->assignedApprover ?? $approval->actor;
+
+        return $approver !== null && MemoKind::isHeadOfficeUser($approver);
+    })->values();
+    $signatureGroups = $requesterIsHeadOffice
+        ? [[
+            'title' => 'Approver Head Office',
+            'approvals' => $approvalSignatures,
+            'includeRequester' => true,
+            'final' => true,
+        ]]
+        : array_values(array_filter([
+            [
+                'title' => 'Approver Cabang',
+                'approvals' => $branchApprovals,
+                'includeRequester' => true,
+                'final' => $headOfficeApprovals->isEmpty(),
+            ],
+            $headOfficeApprovals->isNotEmpty() ? [
+                'title' => 'Approver Head Office',
+                'approvals' => $headOfficeApprovals,
+                'includeRequester' => false,
+                'final' => true,
+            ] : null,
+        ]));
+    $isHeadOfficePengajuan = $memo->memo_kind === MemoKind::Pengajuan->value;
+    $hasHeadOfficePengajuanApprover = $isHeadOfficePengajuan && $approvals->contains(function ($approval): bool {
+        $approver = $approval->assignedApprover ?? $approval->actor;
+
+        return $approver !== null && MemoKind::isHeadOfficeUser($approver);
+    });
+    $approvalSignatureLabel = function ($approval, bool $isLast) use ($hasHeadOfficePengajuanApprover): string {
+        $approver = $approval->assignedApprover ?? $approval->actor;
+        if ($hasHeadOfficePengajuanApprover && $approver && MemoKind::isHeadOfficeUser($approver)) {
+            return MemoKind::headOfficePengajuanSignaturePriority($approval->approverRole->slug) === 2
+                ? 'Menyetujui,'
+                : 'Mengetahui,';
+        }
+
+        return $isLast ? 'Menyetujui,' : 'Mengetahui,';
+    };
     $isPameran = $memo->memo_kind === 'pameran';
     $pameran = $memo->pameran_details ?? [];
     $latestPaymentSelection = $memo->latestPaymentSelection();
@@ -71,6 +118,7 @@
     .r { text-align: right; } .c { text-align: center; }
     .sign { width: 100%; border-collapse: collapse; margin-top: 18px; }
     .sign td { text-align: center; vertical-align: top; padding: 0 4px; }
+    .sign-heading { margin: 12px 0 0; padding: 4px; border: 1px solid #000; background: #eee; text-align: center; font-weight: bold; }
     .gap { height: 16px; }
     .nm { font-weight: bold; text-decoration: underline; }
     .stamp { display: block; width: 94%; min-height: 28px; box-sizing: border-box; margin: 0 auto 5px; padding: 4px 2px; border: 1px solid #9ca3af; border-radius: 4px; color: #475569; font-size: 8px; }
@@ -215,43 +263,42 @@
 
 <p>{{ $memo->branch->city }}, {{ Format::tanggal($memo->memo_date) }}</p>
 
-<table class="sign">
-    <tr>
-        <td style="width:25%">Hormat saya,</td>
-        @if($middle->isNotEmpty())<td colspan="{{ $middle->count() }}">Mengetahui,</td>@endif
-        @if($last)<td style="width:25%">Menyetujui,</td>@endif
-    </tr>
-    <tr><td class="gap"></td>@foreach($middle as $a)<td></td>@endforeach @if($last)<td></td>@endif</tr>
-    <tr>
-        <td class="copy">
-            <span class="stamp {{ $requesterStamp['state'] }}">
-                {{ $requesterStamp['note'] }}
-                @if($requesterStamp['date'])<span class="stamp-date">{{ $requesterStamp['date'] }}</span>@endif
-            </span>
-            <span class="nm">{{ $requester->name }}</span><br>{{ $requester->jabatan }}
-        </td>
-        @foreach($middle as $a)
-            @php $c = $cell($a); @endphp
-            <td>
-                <span class="stamp {{ $c['state'] }}">
-                    {{ $c['note'] }}
-                    @if($c['date'])<span class="stamp-date">{{ $c['date'] }}</span>@endif
-                </span>
-                <span class="nm">{{ $c['name'] }}</span><br>{{ $c['title'] }}
-            </td>
-        @endforeach
-        @if($last)
-            @php $c = $cell($last); @endphp
-            <td>
-                <span class="stamp {{ $c['state'] }}">
-                    {{ $c['note'] }}
-                    @if($c['date'])<span class="stamp-date">{{ $c['date'] }}</span>@endif
-                </span>
-                <span class="nm">{{ $c['name'] }}</span><br>{{ $c['title'] }}
-            </td>
-        @endif
-    </tr>
-</table>
+@foreach($signatureGroups as $group)
+    <p class="sign-heading">{{ $group['title'] }}</p>
+    <table class="sign">
+        <tr>
+            @if($group['includeRequester'])<td>Hormat saya,</td>@endif
+            @foreach($group['approvals'] as $approval)
+                <td>{{ $approvalSignatureLabel($approval, $group['final'] && $loop->last) }}</td>
+            @endforeach
+        </tr>
+        <tr>
+            @if($group['includeRequester'])<td class="gap"></td>@endif
+            @foreach($group['approvals'] as $approval)<td class="gap"></td>@endforeach
+        </tr>
+        <tr>
+            @if($group['includeRequester'])
+                <td class="copy">
+                    <span class="stamp {{ $requesterStamp['state'] }}">
+                        {{ $requesterStamp['note'] }}
+                        @if($requesterStamp['date'])<span class="stamp-date">{{ $requesterStamp['date'] }}</span>@endif
+                    </span>
+                    <span class="nm">{{ $requester->name }}</span><br>{{ $requester->jabatan }}
+                </td>
+            @endif
+            @foreach($group['approvals'] as $approval)
+                @php $c = $cell($approval); @endphp
+                <td>
+                    <span class="stamp {{ $c['state'] }}">
+                        {{ $c['note'] }}
+                        @if($c['date'])<span class="stamp-date">{{ $c['date'] }}</span>@endif
+                    </span>
+                    <span class="nm">{{ $c['name'] }}</span><br>{{ $c['title'] }}
+                </td>
+            @endforeach
+        </tr>
+    </table>
+@endforeach
 
 @if($qrCode)
     <table class="verification">

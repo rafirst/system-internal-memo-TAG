@@ -46,4 +46,14 @@ class User extends Authenticatable
     {
         return in_array($this->role?->slug, $slugs, true);
     }
+
+    public function isFinance(): bool
+    {
+        return $this->hasRole('admin_keuangan', 'admin_finance', 'finance');
+    }
+
+    public function isAdh(): bool
+    {
+        return $this->hasRole('adh');
+    }
 }

@@ -177,7 +177,7 @@ class ApprovalService
             );
             if ($memo->hasPaymentSelection()) {
                 $this->send(
-                    $this->usersWithRole('admin_keuangan'),
+                    $this->financeUsers(),
                     $memo,
                     'Memo siap dibayar',
                     "Memo {$memo->memo_number} sudah disetujui seluruhnya dan siap untuk dibayar."
@@ -356,6 +356,9 @@ class ApprovalService
 
             $attributes = [
                 'payment_selections' => $selections,
+                'payment_location' => null,
+                'payment_location_selected_by' => null,
+                'payment_location_selected_at' => null,
                 'status' => MemoStatus::Approved,
                 'current_step' => null,
                 'approved_at' => now(),
@@ -394,7 +397,7 @@ class ApprovalService
             $this->notifyCurrentApprovers($memo);
         } else {
             $this->send(
-                $this->usersWithRole('admin_keuangan'),
+                $this->financeUsers(),
                 $memo,
                 'Verifikasi pembayaran siap diproses',
                 "Pengaju telah mengirim nominal pembayaran untuk memo {$memo->memo_number}. Silakan proses pembayaran."
@@ -414,8 +417,16 @@ class ApprovalService
         $memo = DB::transaction(function () use ($memo, $actor) {
             $memo = Memo::with('items')->lockForUpdate()->findOrFail($memo->id);
 
-            if (! $actor->hasRole('admin_keuangan')) {
-                throw new DomainException('Hanya Admin Keuangan yang dapat mencairkan dana.');
+            if ($memo->payment_location_selected_by === null) {
+                throw new DomainException('Finance harus memilih lokasi pembayaran sebelum pencairan.');
+            }
+
+            if ($memo->payment_location === 'branch') {
+                if (! $actor->isAdh() || $actor->branch_id !== $memo->branch_id) {
+                    throw new DomainException('Hanya ADH cabang yang sesuai yang dapat mencairkan pembayaran cabang.');
+                }
+            } elseif ($memo->payment_location !== 'head_office' || ! $actor->isFinance()) {
+                throw new DomainException('Hanya Finance yang dapat mencairkan dana HO.');
             }
             if ($memo->status !== MemoStatus::Approved) {
                 throw new DomainException('Pembayaran hanya dapat dicatat pada memo berstatus Approved.');
@@ -557,13 +568,21 @@ class ApprovalService
         return User::whereHas('role', fn ($q) => $q->where('slug', $slug))->where('is_active', true)->get();
     }
 
+    private function financeUsers(): Collection
+    {
+        return User::whereHas('role', fn ($q) => $q->whereIn('slug', ['admin_keuangan', 'admin_finance', 'finance']))
+            ->where('is_active', true)
+            ->get();
+    }
+
     /**
      * @return Collection<int, User>
      */
     private function selectedApprovers(Memo $memo): Collection
     {
         $approverIds = array_map('intval', $memo->approver_ids ?? []);
-        $usersById = User::with('role')
+        $memo->loadMissing('submitter.branch');
+        $usersById = User::with(['role', 'division'])
             ->whereIn('id', $approverIds)
             ->where('is_active', true)
             ->get()
@@ -583,7 +602,9 @@ class ApprovalService
             $approvers->push($approver);
         }
 
-        $requiredLabels = MemoKind::approverLabelsFor((string) $memo->memo_kind);
+        $requiredLabels = $memo->submitter
+            ? MemoKind::approverLabelsForSubmitter((string) $memo->memo_kind, $memo->submitter)
+            : MemoKind::approverLabelsFor((string) $memo->memo_kind);
         if ($requiredLabels === []) {
             return $approvers;
         }

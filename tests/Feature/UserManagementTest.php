@@ -162,6 +162,45 @@ class UserManagementTest extends TestCase
         ])->assertSessionHasErrors('username');
     }
 
+    public function test_cr_and_concierge_are_available_as_user_job_titles(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $administrator = User::where('username', 'admin')->firstOrFail();
+        $branch = Branch::where('name', 'Palembang')->firstOrFail();
+
+        $this->actingAs($administrator)
+            ->get(route('admin.users.create'))
+            ->assertOk()
+            ->assertSee('<option value="CR"', false)
+            ->assertSee('<option value="Concierge"', false);
+
+        foreach (['cr' => 'CR', 'concierge' => 'Concierge'] as $roleSlug => $jabatan) {
+            $username = 'jabatan.'.$roleSlug;
+
+            $this->post(route('admin.users.store'), [
+                'name' => $jabatan.' User',
+                'username' => $username,
+                'email' => $username.'@example.test',
+                'password' => 'password123',
+                'role_id' => Role::where('slug', $roleSlug)->value('id'),
+                'office_type' => 'branch',
+                'branch_id' => $branch->id,
+                'jabatan' => $jabatan,
+                'is_active' => '1',
+            ])->assertRedirect(route('admin.users.index'));
+
+            $this->assertDatabaseHas('users', [
+                'username' => $username,
+                'jabatan' => $jabatan,
+            ]);
+        }
+    }
+
     public function test_administrator_can_search_and_filter_users(): void
     {
         $this->seed();

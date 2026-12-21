@@ -52,12 +52,18 @@ class PartialItemPaymentTest extends TestCase
         $this->assertTrue((bool) $memo->fresh()->ppn_enabled);
         $this->assertEquals(444000, (float) $memo->fresh()->total_amount);
 
-        $this->actingAs($submitter)
+        $response = $this->actingAs($submitter)
             ->get(route('memos.show', $memo))
             ->assertOk()
             ->assertSeeText('PPN 11%')
             ->assertSeeText('Rp 44.000,-')
-            ->assertSeeText('Rp 444.000,-');
+            ->assertSeeText('Rp 444.000,-')
+            ->assertSeeText('Sisa Total')
+            ->assertSeeText('Terbilang: Empat Ratus Empat Puluh Empat Ribu Rupiah');
+        $this->assertMatchesRegularExpression(
+            '/Sisa Total<\/td>\s*<td[^>]*>\s*Rp 444\.000,-/s',
+            $response->getContent(),
+        );
 
         $memo->update(['status' => MemoStatus::Approved]);
         $this->actingAs($submitter)
@@ -73,7 +79,7 @@ class PartialItemPaymentTest extends TestCase
         Storage::fake('local');
         $division = Division::create(['name' => 'Keuangan', 'code' => 'FIN']);
         $branch = Branch::create(['name' => 'Kantor Pusat', 'city' => 'Palembang']);
-        $finance = $this->createUser('Admin Keuangan', 'admin_keuangan', $division, $branch);
+        $finance = $this->createUser('Finance', 'finance', $division, $branch);
         $submitter = $this->createUser('Pengaju Memo', 'staff', $division, $branch);
         $memo = $this->createMemo($submitter, $division, $branch);
         $desk = $memo->items()->create([
@@ -106,6 +112,7 @@ class PartialItemPaymentTest extends TestCase
             ->assertSessionHas('success', 'Verifikasi nominal tersimpan dan diteruskan ke Admin Keuangan.');
 
         $this->assertSame(MemoStatus::Approved, $memo->fresh()->status);
+        $this->assertNull($memo->fresh()->payment_location_selected_by);
         $this->assertEquals(180000, $memo->fresh()->latestPaymentSelection()['total']);
         $this->assertDatabaseHas('memo_attachments', [
             'memo_id' => $memo->id,
@@ -114,6 +121,9 @@ class PartialItemPaymentTest extends TestCase
             'uploaded_by' => $submitter->id,
         ]);
         $this->assertCount(1, Storage::disk('local')->files("memos/{$memo->id}/payment_invoice"));
+
+        $this->assertNull($memo->fresh()->payment_location);
+        $this->assertNull($memo->fresh()->payment_location_selected_by);
 
         $this->actingAs($finance)
             ->get(route('payments.show', $memo))
@@ -127,6 +137,7 @@ class PartialItemPaymentTest extends TestCase
 
         $this->actingAs($finance)
             ->post(route('memos.disburse', $memo), [
+                'payment_location' => 'head_office',
                 'files' => [UploadedFile::fake()->image('bukti.jpg')],
             ])
             ->assertRedirect(route('payments.show', $memo))
@@ -422,6 +433,7 @@ class PartialItemPaymentTest extends TestCase
             'total_amount' => 900000,
             'memo_date' => now()->toDateString(),
             'status' => MemoStatus::Approved,
+            'payment_location' => 'head_office',
         ]);
     }
 }

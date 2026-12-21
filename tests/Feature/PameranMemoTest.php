@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Branch;
 use App\Models\Division;
 use App\Models\Memo;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\URL;
@@ -16,12 +17,31 @@ class PameranMemoTest extends TestCase
 
     public function test_administrator_can_submit_a_pameran_memo_with_the_maximum_budget_for_approval(): void
     {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
         $this->seed();
 
         $administrator = User::where('username', 'admin')->firstOrFail();
         $division = Division::where('code', 'MD')->firstOrFail();
+        $administrator->update(['division_id' => $division->id]);
         $branch = Branch::where('name', 'Palembang')->firstOrFail();
-        $approver = User::where('username', 'yogi')->firstOrFail();
+        $approverRole = Role::firstOrCreate(['slug' => 'kepala_cabang'], [
+            'name' => 'Kepala Cabang',
+            'label' => 'Kepala Cabang',
+        ]);
+        $approver = User::create([
+            'name' => 'Kepala Cabang',
+            'username' => 'kacab.pameran',
+            'email' => 'kacab.pameran@example.test',
+            'password' => 'password',
+            'role_id' => $approverRole->id,
+            'branch_id' => $branch->id,
+            'office_type' => 'branch',
+            'jabatan' => 'Kepala Cabang',
+            'is_active' => true,
+        ]);
 
         $this->actingAs($administrator)
             ->get(route('memos.create'))
@@ -95,10 +115,15 @@ class PameranMemoTest extends TestCase
 
     public function test_pameran_memo_rejects_a_budget_range_where_the_maximum_is_less_than_the_minimum(): void
     {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
         $this->seed();
 
         $administrator = User::where('username', 'admin')->firstOrFail();
         $division = Division::where('code', 'MD')->firstOrFail();
+        $administrator->update(['division_id' => $division->id]);
         $branch = Branch::where('name', 'Palembang')->firstOrFail();
         $pameran = $this->pameranDetails();
         $pameran['budget_min'] = 500000;

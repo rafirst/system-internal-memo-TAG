@@ -20,6 +20,8 @@ class RoleSeeder extends Seeder
             'ga' => 'GA',
             'stock_ho' => 'STOCK HO',
             'adh' => 'ADH',
+            'cr' => 'CR',
+            'concierge' => 'CONCIERGE',
             'admin_kontrak' => 'Admin Kontrak',
             'hrd' => 'HRD',
             'audit' => 'Audit',

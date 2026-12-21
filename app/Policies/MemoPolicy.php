@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Enums\ApprovalStatus;
+use App\Enums\MemoKind;
 use App\Enums\MemoStatus;
 use App\Models\Memo;
 use App\Models\User;
@@ -21,8 +22,7 @@ class MemoPolicy
 
     public function create(User $user): bool
     {
-        return $user->hasRole('administrator')
-            || (($user->hasRole('staff') || $user->hasRole('spv')) && $user->division_id && $user->branch_id);
+        return MemoKind::availableForSubmitter($user) !== [];
     }
 
     public function update(User $user, Memo $memo): bool
@@ -93,9 +93,19 @@ class MemoPolicy
 
     public function disburse(User $user, Memo $memo): bool
     {
-        return $user->hasRole('admin_keuangan')
-            && $memo->status === MemoStatus::Approved
-            && $memo->hasPaymentSelection();
+        if (
+            $memo->status !== MemoStatus::Approved
+            || ! $memo->hasPaymentSelection()
+            || $memo->payment_location_selected_by === null
+        ) {
+            return false;
+        }
+
+        if ($memo->payment_location === 'branch') {
+            return $user->isAdh() && $user->branch_id === $memo->branch_id;
+        }
+
+        return $memo->payment_location === 'head_office' && $user->isFinance();
     }
 
     public function uploadRealization(User $user, Memo $memo): bool
@@ -108,7 +118,13 @@ class MemoPolicy
         if ($memo->status === MemoStatus::Approved) {
             return $memo->submitter_id === $user->id
                 || $user->hasRole('administrator')
-                || ($memo->hasPaymentSelection() && $user->hasRole('admin_keuangan'));
+                || (
+                    $user->isAdh()
+                    && $user->branch_id === $memo->branch_id
+                    && $memo->payment_location === 'branch'
+                    && $memo->payment_location_selected_by !== null
+                )
+                || ($memo->hasPaymentSelection() && $user->isFinance());
         }
 
         if ($memo->status === MemoStatus::Denied) {
@@ -117,7 +133,12 @@ class MemoPolicy
         }
 
         return in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true)
-            && ($user->hasRole('administrator', 'admin_keuangan') || $memo->submitter_id === $user->id);
+            && (
+                $user->hasRole('administrator')
+                || $user->isFinance()
+                || ($user->isAdh() && $user->branch_id === $memo->branch_id)
+                || $memo->submitter_id === $user->id
+            );
     }
 
     public function selectPaymentItems(User $user, Memo $memo): bool
@@ -132,21 +153,32 @@ class MemoPolicy
 
     public function uploadPaymentProof(User $user, Memo $memo): bool
     {
-        return $user->hasRole('admin_keuangan')
-            && (
-                ($memo->status === MemoStatus::Approved && $memo->hasPaymentSelection())
-                || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true)
-            );
+        if (
+            $memo->status !== MemoStatus::Approved
+            || ! $memo->hasPaymentSelection()
+            || $memo->payment_location_selected_by === null
+        ) {
+            return false;
+        }
+
+        if ($memo->payment_location === 'branch') {
+            return $user->isAdh() && $user->branch_id === $memo->branch_id;
+        }
+
+        return $memo->payment_location === 'head_office' && $user->isFinance();
     }
 
     public function createPaymentNote(User $user, Memo $memo): bool
     {
-        return $this->uploadPaymentProof($user, $memo);
+        return $user->isFinance()
+            && $memo->status === MemoStatus::Approved
+            && $memo->hasPaymentSelection();
     }
 
-    public function uploadPaymentDocuments(User $user, Memo $memo): bool
+    public function selectPaymentLocation(User $user, Memo $memo): bool
     {
-        return $memo->submitter_id === $user->id
-            && in_array($memo->status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true);
+        return $user->isFinance()
+            && $memo->status === MemoStatus::Approved
+            && $memo->hasPaymentSelection();
     }
 }

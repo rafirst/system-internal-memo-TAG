@@ -34,9 +34,8 @@ Route::middleware('auth')->group(function () {
     Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
     Route::get('payments/{memo}', [PaymentController::class, 'show'])->name('payments.show');
     Route::post('payments/{memo}/selection', [PaymentController::class, 'storeSelection'])->name('payments.selection.store');
+    Route::post('payments/{memo}/location', [PaymentController::class, 'storeLocation'])->name('payments.location.store');
     Route::post('payments/{memo}/notes', [PaymentController::class, 'storeNote'])->name('payments.notes.store');
-    Route::post('payments/{memo}/proofs', [PaymentController::class, 'uploadProof'])->name('payments.proofs.store');
-    Route::post('payments/{memo}/documents', [PaymentController::class, 'uploadDocuments'])->name('payments.documents.store');
     Route::get('memos/{memo}/pdf', MemoPdfController::class)->name('memos.pdf');
     Route::get('memos/{memo}/pdf/download', [MemoPdfController::class, 'download'])->name('memos.pdf.download');
     Route::get('memos/{memo}/attachments/{attachment}/preview', [AttachmentController::class, 'preview'])

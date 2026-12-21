@@ -99,6 +99,16 @@
 @php
     $isRevision = $memo && $memo->status === \App\Enums\MemoStatus::Denied;
     $isPendingEdit = $memo && $memo->status === \App\Enums\MemoStatus::Pending;
+    $submitter = $memo?->submitter ?? auth()->user();
+    $submitterBranchName = strtolower(trim((string) $submitter->branch?->name));
+    $requesterOfficeType = in_array($submitter->office_type, ['branch', 'head_office'], true)
+        ? $submitter->office_type
+        : ($submitterBranchName === 'head office' ? 'head_office' : ($submitter->branch_id !== null ? 'branch' : ''));
+    $memoKindOptions = \App\Enums\MemoKind::availableForSubmitter($submitter);
+    $currentMemoKindOption = $memo ? \App\Enums\MemoKind::tryFrom($memo->memo_kind) : null;
+    if ($currentMemoKindOption && ! in_array($currentMemoKindOption, $memoKindOptions, true)) {
+        $memoKindOptions[] = $currentMemoKindOption;
+    }
     $oldPameran = old('pameran');
     $initialPameran = array_replace([
         'location' => '',
@@ -128,10 +138,15 @@
         'name' => $approver->name,
         'role' => $approver->role?->label ?? $approver->role?->name ?? 'Lainnya',
         'jabatan' => $approver->jabatan ?? '',
-        'officeType' => $approver->office_type ?? '',
+        'officeType' => $approver->office_type ?: (
+            $approver->branch_id !== null
+                ? (strtolower(trim((string) $approver->branch?->name)) === 'head office' ? 'head_office' : 'branch')
+                : $requesterOfficeType
+        ),
         'branchId' => (string) ($approver->branch_id ?? ''),
         'branchName' => $approver->branch?->name ?? '',
         'matchLabels' => \App\Enums\MemoKind::approverLabelsForUser($approver),
+        'signaturePriority' => \App\Enums\MemoKind::headOfficePengajuanSignaturePriority($approver->role?->slug ?? ''),
     ])->values();
     $approverOptionsById = $approverOptions->keyBy('id');
     $initialApproverIds = array_map('strval', old('approver_ids', $memo?->approver_ids ?? []));
@@ -144,16 +159,13 @@
         ->values()
         ->all();
     $initialMemoKind = old('memo_kind', $memo?->memo_kind ?? '');
-    $initialApproverRequirements = \App\Enums\MemoKind::approverLabelsFor($initialMemoKind);
+    $initialApproverRequirements = \App\Enums\MemoKind::approverLabelsForSubmitter($initialMemoKind, $submitter);
     $lastDenied = $isRevision ? $memo->approvals->where('status', \App\Enums\ApprovalStatus::Denied)->sortByDesc('round')->first() : null;
-    $selectedDivision = isset($divisions) ? $divisions->firstWhere('id', old('division_id')) : null;
-    $selectedBranch = isset($branches) ? $branches->firstWhere('id', old('branch_id')) : null;
-    $divisionName = $memo?->division?->name ?? $selectedDivision?->name ?? auth()->user()->division?->name ?? '';
-    $branchCity = $memo?->branch?->city ?? $selectedBranch?->city ?? auth()->user()->branch?->city ?? '';
+    $divisionName = $memo?->division?->name ?? auth()->user()->division?->name ?? '';
+    $branchCity = $memo?->branch?->city ?? auth()->user()->branch?->city ?? '';
     $requester = $memo?->onBehalfOf ?? $memo?->submitter ?? auth()->user();
-    $requesterBranchName = $requester->office_type === 'branch' ? ($requester->branch?->name ?? '') : '';
+    $requesterBranchName = $requesterOfficeType === 'branch' ? ($submitter->branch?->name ?? '') : '';
     $approverBranchId = auth()->user()->branch_id !== null ? (string) auth()->user()->branch_id : '';
-    $canUseHoMemo = strtolower(trim((string) auth()->user()->branch?->name)) === 'head office';
 @endphp
 
 <div
@@ -166,10 +178,11 @@
         approverBranchId: {{ \Illuminate\Support\Js::from($approverBranchId) }},
         approverRequirements: {{ \Illuminate\Support\Js::from($initialApproverRequirements) }},
         memoKind: {{ \Illuminate\Support\Js::from($initialMemoKind) }},
+        pengajuanMemoKind: {{ \Illuminate\Support\Js::from(\App\Enums\MemoKind::Pengajuan->value) }},
         pameran: {{ \Illuminate\Support\Js::from($initialPameran) }},
         subject: {{ \Illuminate\Support\Js::from(old('subject', $memo?->subject ?? '')) }},
         openingParagraph: {{ \Illuminate\Support\Js::from(old('opening_paragraph', $memo?->opening_paragraph ?? '')) }},
-        memoDate: {{ \Illuminate\Support\Js::from(old('memo_date', $memo?->memo_date?->toDateString() ?? now()->toDateString())) }},
+        memoDate: {{ \Illuminate\Support\Js::from($memo?->memo_date?->toDateString() ?? now()->toDateString()) }},
         bankName: {{ \Illuminate\Support\Js::from(old('bank_name', $memo?->bank_name ?? '')) }},
         accountNumber: {{ \Illuminate\Support\Js::from(old('account_number', $memo?->account_number ?? '')) }},
         accountHolder: {{ \Illuminate\Support\Js::from(old('account_holder', $memo?->account_holder ?? '')) }},
@@ -177,7 +190,7 @@
         attachmentNames: [],
         divisionName: {{ \Illuminate\Support\Js::from($divisionName) }},
         branchCity: {{ \Illuminate\Support\Js::from($branchCity) }},
-        requesterOfficeType: {{ \Illuminate\Support\Js::from($requester->office_type ?? '') }},
+        requesterOfficeType: {{ \Illuminate\Support\Js::from($requesterOfficeType) }},
         requesterBranchName: {{ \Illuminate\Support\Js::from($requesterBranchName) }},
         requesterJabatan: {{ \Illuminate\Support\Js::from($requester->jabatan ?? '') }},
         add() { this.items.push({ name: '', description: '', qty: '', unit_price: '' }) },
@@ -186,7 +199,7 @@
             this.applyCategoryApprovers()
         },
         applyCategoryApprovers() {
-            const requirements = {{ \Illuminate\Support\Js::from(collect(\App\Enums\MemoKind::cases())->mapWithKeys(fn ($kind) => [$kind->value => $kind->approverLabels()])->all()) }}
+            const requirements = {{ \Illuminate\Support\Js::from(collect($memoKindOptions)->mapWithKeys(fn ($kind) => [$kind->value => \App\Enums\MemoKind::approverLabelsForSubmitter($kind->value, $submitter)])->all()) }}
             this.approverRequirements = requirements[this.memoKind] || []
             const existingIds = this.approverRows.map(row => row.id).filter(Boolean)
             this.approverRows = this.approverRequirements.map(label => {
@@ -248,10 +261,20 @@
             this.approverRows[index].open = false
         },
         selectedApproversByOfficeType(officeType) {
+            return this.selectedApprovers()
+                .filter(approver => approver.officeType === officeType)
+        },
+        selectedApprovers() {
             return this.approverRows
                 .filter(row => row.id)
                 .map(row => this.approverOptions.find(approver => approver.id === row.id))
-                .filter(approver => approver && approver.officeType === officeType)
+                .filter(Boolean)
+        },
+        signatureLabel(approver, officeType) {
+            if (this.memoKind === this.pengajuanMemoKind && officeType === 'head_office') {
+                return approver.signaturePriority === 2 ? 'Menyetujui,' : 'Mengetahui,'
+            }
+            return this.lastSelectedApproverId() === approver.id ? 'Menyetujui,' : 'Mengetahui,'
         },
         lastSelectedApproverId() {
             return this.approverRows.filter(row => row.id).slice(-1)[0]?.id || ''
@@ -348,67 +371,23 @@
                         <label for="memo_kind" class="memo-composer-label">Jenis Internal Memo <span class="text-red-600">*</span></label>
                         <select id="memo_kind" name="memo_kind" x-model="memoKind" @change="$nextTick(() => applyCategoryApprovers())" required class="memo-composer-input">
                             <option value="" disabled>Pilih jenis memo</option>
-                            @if($memo?->memo_kind === \App\Enums\MemoKind::Pengajuan->value)
-                                <option value="{{ \App\Enums\MemoKind::Pengajuan->value }}">{{ \App\Enums\MemoKind::Pengajuan->label() }}</option>
-                            @endif
                             @if($memo?->memo_kind === 'assets')
                                 <option value="assets">Assets</option>
                             @endif
-                            @foreach (\App\Enums\MemoKind::cases() as $memoKindOption)
-                                @if(
-                                    $memoKindOption !== \App\Enums\MemoKind::Pengajuan
-                                    && ($memoKindOption !== \App\Enums\MemoKind::HO || $canUseHoMemo || $memo?->memo_kind === $memoKindOption->value)
-                                )
-                                    <option value="{{ $memoKindOption->value }}">{{ $memoKindOption->label() }}</option>
-                                @endif
+                            @foreach ($memoKindOptions as $memoKindOption)
+                                <option value="{{ $memoKindOption->value }}">{{ $memoKindOption->label() }}</option>
                             @endforeach
                         </select>
                         @error('memo_kind')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                     </div>
 
-                    @if(auth()->user()->hasRole('administrator') && ! $memo)
-                        <div class="mb-3 grid gap-3 sm:grid-cols-2">
-                            <div>
-                                <label for="division_id" class="memo-composer-label">Divisi <span class="text-red-600">*</span></label>
-                                <select id="division_id" name="division_id" required
-                                        class="memo-composer-input"
-                                        @change="divisionName = $event.target.selectedOptions[0].textContent.trim()">
-                                    <option value="">Pilih divisi</option>
-                                    @foreach($divisions as $division)
-                                        <option value="{{ $division->id }}" @selected(old('division_id') == $division->id)>{{ $division->name }}</option>
-                                    @endforeach
-                                </select>
-                                @error('division_id')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
-                            </div>
-                            <div>
-                                <label for="branch_id" class="memo-composer-label">Cabang <span class="text-red-600">*</span></label>
-                                <select id="branch_id" name="branch_id" required
-                                        class="memo-composer-input"
-                                        @change="branchCity = $event.target.selectedOptions[0].dataset.city || ''">
-                                    <option value="">Pilih cabang</option>
-                                    @foreach($branches as $branch)
-                                        <option value="{{ $branch->id }}" data-city="{{ $branch->city }}" @selected(old('branch_id') == $branch->id)>{{ $branch->name }}</option>
-                                    @endforeach
-                                </select>
-                                @error('branch_id')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
-                            </div>
-                        </div>
-                    @endif
-
-                    <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_190px]">
+                    <div class="grid gap-3">
                         <div>
                             <label for="subject" class="memo-composer-label">Hal <span class="text-red-600">*</span></label>
                             <input id="subject" type="text" name="subject" required maxlength="255"
                                    x-model="subject" value="{{ old('subject', $memo?->subject) }}"
                                    class="memo-composer-input" :placeholder="memoKind === 'pameran' ? 'Contoh: Pengajuan Public Display di Vamos Padel' : 'Contoh: Pengajuan Peralatan Kerja'">
                             @error('subject')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
-                        </div>
-                        <div>
-                            <label for="memo_date" class="memo-composer-label">Tanggal memo <span class="text-red-600">*</span></label>
-                            <input id="memo_date" type="date" name="memo_date" required
-                                   x-model="memoDate" value="{{ old('memo_date', $memo?->memo_date?->toDateString() ?? now()->toDateString()) }}"
-                                   class="memo-composer-input">
-                            @error('memo_date')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                         </div>
                     </div>
 
@@ -707,7 +686,7 @@
                             </svg>
                         </span>
                         <div>
-                            <h2 class="text-sm font-bold text-slate-800">Lampiran Pendukung</h2>
+                            <h2 class="text-sm font-bold text-slate-800">Berkas Pengajuan</h2>
                             <p class="text-[11px] text-slate-500">PDF/JPG/PNG/Office, maksimal 5 MB per file.</p>
                         </div>
                     </div>
@@ -844,7 +823,7 @@
                     <p class="mt-3" x-text="(branchCity ? branchCity + ', ' : '') + dateLabel()"></p>
 
                     <div class="memo-composer-paper-approvals" x-cloak x-show="approverRows.some(row => row.id)" aria-label="Approver memo">
-                        <template x-if="selectedApproversByOfficeType('branch').length || requesterOfficeType === 'branch'">
+                        <template x-if="requesterOfficeType !== 'head_office' && (selectedApproversByOfficeType('branch').length || requesterOfficeType === 'branch')">
                             <section class="memo-composer-paper-approval-group">
                                 <p class="memo-composer-paper-approval-heading">Approver Cabang</p>
                                 <div class="memo-composer-paper-approval-grid">
@@ -868,21 +847,19 @@
                             </section>
                         </template>
 
-                        <template x-if="selectedApproversByOfficeType('head_office').length || requesterOfficeType === 'head_office'">
+                        <template x-if="requesterOfficeType === 'head_office'">
                             <section class="memo-composer-paper-approval-group">
                                 <p class="memo-composer-paper-approval-heading">Approver Head Office</p>
                                 <div class="memo-composer-paper-approval-grid">
-                                    <template x-if="requesterOfficeType === 'head_office'">
+                                    <div class="memo-composer-paper-approval-card">
+                                        <span class="memo-composer-paper-approval-label">Hormat saya,</span>
+                                        <span class="memo-composer-paper-approval-space"></span>
+                                        <span class="memo-composer-paper-approval-name">{{ $requester->name }}</span>
+                                        <span x-text="requesterJabatan" class="memo-composer-paper-approval-detail"></span>
+                                    </div>
+                                    <template x-for="approver in selectedApprovers()" :key="approver.id">
                                         <div class="memo-composer-paper-approval-card">
-                                            <span class="memo-composer-paper-approval-label">Hormat saya,</span>
-                                            <span class="memo-composer-paper-approval-space"></span>
-                                            <span class="memo-composer-paper-approval-name">{{ $requester->name }}</span>
-                                            <span x-text="[requesterJabatan, requesterBranchName].filter(Boolean).join(' · ')" class="memo-composer-paper-approval-detail"></span>
-                                        </div>
-                                    </template>
-                                    <template x-for="approver in selectedApproversByOfficeType('head_office')" :key="approver.id">
-                                        <div class="memo-composer-paper-approval-card">
-                                            <span x-text="lastSelectedApproverId() === approver.id ? 'Menyetujui,' : 'Mengetahui,'" class="memo-composer-paper-approval-label"></span>
+                                            <span x-text="signatureLabel(approver, 'head_office')" class="memo-composer-paper-approval-label"></span>
                                             <span class="memo-composer-paper-approval-space"></span>
                                             <span x-text="approver.name" class="memo-composer-paper-approval-name"></span>
                                             <span x-text="approver.jabatan" class="memo-composer-paper-approval-detail"></span>
@@ -892,7 +869,23 @@
                             </section>
                         </template>
 
-                        <template x-if="selectedApproversByOfficeType('').length || !requesterOfficeType">
+                        <template x-if="requesterOfficeType !== 'head_office' && selectedApproversByOfficeType('head_office').length">
+                            <section class="memo-composer-paper-approval-group">
+                                <p class="memo-composer-paper-approval-heading">Approver Head Office</p>
+                                <div class="memo-composer-paper-approval-grid">
+                                    <template x-for="approver in selectedApproversByOfficeType('head_office')" :key="approver.id">
+                                        <div class="memo-composer-paper-approval-card">
+                                            <span x-text="signatureLabel(approver, 'head_office')" class="memo-composer-paper-approval-label"></span>
+                                            <span class="memo-composer-paper-approval-space"></span>
+                                            <span x-text="approver.name" class="memo-composer-paper-approval-name"></span>
+                                            <span x-text="approver.jabatan" class="memo-composer-paper-approval-detail"></span>
+                                        </div>
+                                    </template>
+                                </div>
+                            </section>
+                        </template>
+
+                        <template x-if="requesterOfficeType !== 'head_office' && (selectedApproversByOfficeType('').length || !requesterOfficeType)">
                             <section class="memo-composer-paper-approval-group">
                                 <p class="memo-composer-paper-approval-heading">Lokasi belum ditentukan</p>
                                 <div class="memo-composer-paper-approval-grid">

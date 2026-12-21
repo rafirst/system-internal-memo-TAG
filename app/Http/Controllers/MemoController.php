@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Enums\MemoStatus;
 use App\Http\Requests\MemoRequest;
-use App\Models\Branch;
 use App\Models\Division;
 use App\Models\Memo;
 use App\Models\User;
@@ -70,8 +69,6 @@ class MemoController extends Controller
 
         return view('memos.form', [
             'memo' => null,
-            'divisions' => $user->hasRole('administrator') ? Division::orderBy('name')->get() : collect(),
-            'branches' => $user->hasRole('administrator') ? Branch::orderBy('name')->get() : collect(),
             'approvers' => $this->eligibleApprovers($user->id),
         ]);
     }
@@ -82,12 +79,8 @@ class MemoController extends Controller
         $user = $request->user();
 
         $memo = DB::transaction(function () use ($request, $user) {
-            $divisionId = $user->hasRole('administrator')
-                ? (int) $request->validated('division_id')
-                : $user->division_id;
-            $branchId = $user->hasRole('administrator')
-                ? (int) $request->validated('branch_id')
-                : $user->branch_id;
+            $divisionId = $user->division_id;
+            $branchId = $user->branch_id;
 
             $memo = Memo::create([
                 ...$this->memoAttributes($request),
@@ -96,6 +89,7 @@ class MemoController extends Controller
                 'on_behalf_of_id' => $user->hasRole('spv') ? null : $this->supervisorOf($divisionId)?->id,
                 'division_id' => $divisionId,
                 'branch_id' => $branchId,
+                'memo_date' => now()->toDateString(),
                 'status' => MemoStatus::Draft,
                 'total_amount' => 0,
             ]);
@@ -114,7 +108,7 @@ class MemoController extends Controller
         if (
             $memo->status === MemoStatus::Approved
             && $memo->hasPaymentSelection()
-            && $request->user()->hasRole('admin_keuangan')
+            && $request->user()->isFinance()
         ) {
             return redirect()->route('payments.show', $memo);
         }
@@ -241,7 +235,7 @@ class MemoController extends Controller
         $isPameran = $memoKind === 'pameran';
 
         $attributes = [
-            ...$request->safe()->only(['subject', 'opening_paragraph', 'memo_date']),
+            ...$request->safe()->only(['subject', 'opening_paragraph']),
             'memo_kind' => $memoKind,
             'ppn_enabled' => ! $isPameran && $request->boolean('ppn_enabled'),
             'pameran_details' => $isPameran ? $request->validated('pameran') : null,
@@ -284,7 +278,7 @@ class MemoController extends Controller
 
     private function eligibleApprovers(int $submitterId): Collection
     {
-        return User::with(['role', 'branch'])
+        return User::with(['role', 'branch', 'division'])
             ->where('is_active', true)
             ->where('id', '!=', $submitterId)
             ->whereHas('role', fn ($query) => $query->where('slug', '!=', 'staff'))

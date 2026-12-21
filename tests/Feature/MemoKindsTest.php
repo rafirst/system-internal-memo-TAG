@@ -18,7 +18,7 @@ class MemoKindsTest extends TestCase
     public function test_category_approver_labels_follow_category_mapping(): void
     {
         $this->assertSame(
-            ['ADMIN', 'ADH CABANG', 'FINANCE', 'ADH HO'],
+            ['ADH CABANG', 'ADH HO', 'FINANCE'],
             MemoKind::Pengajuan->approverLabels(),
         );
         $this->assertSame(
@@ -43,6 +43,204 @@ class MemoKindsTest extends TestCase
             ['KEPALA CABANG'],
             MemoKind::Pameran->approverLabels(),
         );
+        $this->assertSame(
+            ['ADH CABANG', 'KACAB', 'CONCIERGE', 'SPV MARCOMM', 'FINANCE', 'DIREKTUR'],
+            MemoKind::CR->approverLabels(),
+        );
+    }
+
+    public function test_memo_categories_are_available_only_to_their_allowed_submitters(): void
+    {
+        $administrator = new User;
+        $administrator->setRelation('role', new Role(['slug' => 'admin_kontrak']));
+        $branchUser = new User(['office_type' => 'branch']);
+        $branchUser->setRelation('role', new Role(['slug' => 'staff']));
+
+        $gaUser = new User;
+        $gaUser->setRelation('role', new Role(['slug' => 'ga']));
+        $hrdUser = new User;
+        $hrdUser->setRelation('role', new Role(['slug' => 'hrd']));
+        $stockUser = new User;
+        $stockUser->setRelation('role', new Role(['slug' => 'stock_ho']));
+        $crUser = new User;
+        $crUser->setRelation('role', new Role(['slug' => 'cr']));
+        $conciergeUser = new User;
+        $conciergeUser->setRelation('role', new Role(['slug' => 'concierge']));
+        $marcommUser = new User;
+        $marcommUser->setRelation('role', new Role(['slug' => 'staff']));
+        $marcommUser->setRelation('division', new Division(['code' => 'MD', 'name' => 'Marcomm']));
+
+        $this->assertContains(MemoKind::Pengajuan, MemoKind::availableForSubmitter($administrator));
+        $this->assertContains(MemoKind::OperationalSales, MemoKind::availableForSubmitter($administrator));
+        $this->assertContains(MemoKind::OperationalAfterSales, MemoKind::availableForSubmitter($administrator));
+        $this->assertNotContains(MemoKind::Pembatalan, MemoKind::availableForSubmitter($administrator));
+        $this->assertNotContains(MemoKind::HO, MemoKind::availableForSubmitter($branchUser));
+        $this->assertContains(MemoKind::GASales, MemoKind::availableForSubmitter($gaUser));
+        $this->assertContains(MemoKind::GAAfterSales, MemoKind::availableForSubmitter($hrdUser));
+        $this->assertSame(
+            [
+                MemoKind::Pengajuan,
+                MemoKind::OperationalSales,
+                MemoKind::OperationalAfterSales,
+                MemoKind::Pembatalan,
+            ],
+            MemoKind::availableForSubmitter($stockUser),
+        );
+        $generalCategories = [
+            MemoKind::Pengajuan,
+            MemoKind::OperationalSales,
+            MemoKind::OperationalAfterSales,
+            MemoKind::CR,
+        ];
+        $this->assertSame($generalCategories, MemoKind::availableForSubmitter($crUser));
+        $this->assertSame($generalCategories, MemoKind::availableForSubmitter($conciergeUser));
+        $this->assertSame([MemoKind::Pameran], MemoKind::availableForSubmitter($marcommUser));
+    }
+
+    public function test_cr_and_concierge_roles_are_matched_without_case_sensitivity(): void
+    {
+        foreach (['CR', 'CONCIERGE'] as $roleSlug) {
+            $user = new User;
+            $user->setRelation('role', new Role(['slug' => $roleSlug]));
+
+            $this->assertSame([
+                MemoKind::Pengajuan,
+                MemoKind::OperationalSales,
+                MemoKind::OperationalAfterSales,
+                MemoKind::CR,
+            ], MemoKind::availableForSubmitter($user));
+        }
+    }
+
+    public function test_stock_ho_user_sees_general_admin_categories_and_pembatalan_only(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $stockUser = User::create([
+            'name' => 'Admin Stock',
+            'username' => 'admin.stock.categories',
+            'email' => 'admin.stock.categories@example.test',
+            'password' => 'password',
+            'role_id' => Role::where('slug', 'stock_ho')->value('id'),
+            'branch_id' => Branch::where('name', 'Head Office')->value('id'),
+            'office_type' => 'head_office',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($stockUser)
+            ->get(route('memos.create'))
+            ->assertOk()
+            ->assertSee('value="pengajuan perlengkapan kantor"', false)
+            ->assertSee('value="operational_sales"', false)
+            ->assertSee('value="operational_after_sales"', false)
+            ->assertSee('value="pembatalan"', false)
+            ->assertSee('value="HO"', false)
+            ->assertDontSee('value="ga_sales"', false)
+            ->assertDontSee('value="ga_after_sales"', false)
+            ->assertDontSee('value="pameran"', false)
+            ->assertDontSee('value="CR"', false);
+    }
+
+    public function test_category_options_and_server_validation_follow_submitter_role(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $gaUser = User::create([
+            'name' => 'GA User',
+            'username' => 'ga.user',
+            'email' => 'ga.user@example.test',
+            'password' => 'password',
+            'role_id' => Role::where('slug', 'ga')->value('id'),
+            'branch_id' => Branch::where('name', 'Palembang')->value('id'),
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($gaUser)
+            ->get(route('memos.create'))
+            ->assertOk()
+            ->assertSee('value="ga_sales"', false)
+            ->assertSee('value="ga_after_sales"', false)
+            ->assertDontSee('value="operational_sales"', false)
+            ->assertDontSee('value="pameran"', false)
+            ->assertDontSee('value="HO"', false)
+            ->assertDontSee('value="CR"', false);
+
+        $this->actingAs($gaUser)
+            ->post(route('memos.store'), [
+                'memo_kind' => 'operational_sales',
+                'subject' => 'Kategori tidak diizinkan',
+                'opening_paragraph' => 'Pengujian pembatasan kategori.',
+                'items' => [
+                    ['name' => 'Barang', 'qty' => 1, 'unit_price' => 100000],
+                ],
+                'action' => 'draft',
+            ])
+            ->assertSessionHasErrors('memo_kind');
+
+        $crRole = Role::create(['name' => 'CR Legacy', 'slug' => 'CR', 'label' => 'CR']);
+        $crUser = User::create([
+            'name' => 'CR User',
+            'username' => 'cr.user',
+            'email' => 'cr.user@example.test',
+            'password' => 'password',
+            'role_id' => $crRole->id,
+            'office_type' => 'branch',
+            'branch_id' => Branch::where('name', 'Palembang')->value('id'),
+            'is_active' => true,
+        ]);
+        $conciergeUser = User::create([
+            'name' => 'Concierge User',
+            'username' => 'concierge.user',
+            'email' => 'concierge.user@example.test',
+            'password' => 'password',
+            'role_id' => Role::where('slug', 'concierge')->value('id'),
+            'office_type' => 'head_office',
+            'branch_id' => Branch::where('name', 'Head Office')->value('id'),
+            'is_active' => true,
+        ]);
+
+        foreach ([$crUser, $conciergeUser] as $user) {
+            $this->actingAs($user)
+                ->get(route('memos.create'))
+                ->assertOk()
+                ->assertSee('title="Pengajuan"', false)
+                ->assertSee('value="'.MemoKind::Pengajuan->value.'"', false)
+                ->assertSee('value="'.MemoKind::OperationalSales->value.'"', false)
+                ->assertSee('value="'.MemoKind::OperationalAfterSales->value.'"', false)
+                ->assertSee('value="'.MemoKind::CR->value.'"', false)
+                ->assertDontSee('value="pembatalan"', false)
+                ->assertDontSee('value="pameran"', false);
+        }
+    }
+
+    public function test_cr_approver_lists_are_specific_to_the_submitters_location(): void
+    {
+        $branchSubmitter = new User(['office_type' => 'branch']);
+        $headOfficeSubmitter = new User(['office_type' => 'head_office']);
+        $spvMarcomm = new User;
+        $spvMarcomm->setRelation('role', new Role(['slug' => 'spv']));
+        $spvMarcomm->setRelation('division', new Division(['code' => 'MD', 'name' => 'Marcomm']));
+        $concierge = new User;
+        $concierge->setRelation('role', new Role(['slug' => 'concierge']));
+
+        $this->assertSame(
+            ['ADH CABANG', 'KACAB', 'CONCIERGE', 'SPV MARCOMM', 'FINANCE', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(MemoKind::CR->value, $branchSubmitter),
+        );
+        $this->assertSame(
+            ['CONCIERGE', 'SPV MARCOMM', 'FINANCE', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(MemoKind::CR->value, $headOfficeSubmitter),
+        );
+        $this->assertContains('SPV MARCOMM', MemoKind::approverLabelsForUser($spvMarcomm));
+        $this->assertContains('CONCIERGE', MemoKind::approverLabelsForUser($concierge));
     }
 
     public function test_kacab_and_kabeng_are_classified_as_separate_approver_labels(): void
@@ -126,6 +324,50 @@ class MemoKindsTest extends TestCase
             ->assertSee('<option value="HO">HO</option>', false);
     }
 
+    public function test_new_memo_uses_logged_in_organization_and_server_date_without_form_controls(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $administrator = User::where('username', 'admin')->firstOrFail();
+        $division = Division::where('code', 'MD')->firstOrFail();
+        $branch = Branch::where('name', 'Palembang')->firstOrFail();
+        $otherBranch = Branch::where('name', 'Head Office')->firstOrFail();
+        $administrator->update([
+            'division_id' => $division->id,
+            'branch_id' => $branch->id,
+        ]);
+
+        $this->actingAs($administrator)
+            ->get(route('memos.create'))
+            ->assertOk()
+            ->assertDontSee('name="division_id"', false)
+            ->assertDontSee('name="branch_id"', false)
+            ->assertDontSee('name="memo_date"', false);
+
+        $this->post(route('memos.store'), [
+            'division_id' => $division->id + 1,
+            'branch_id' => $otherBranch->id,
+            'memo_date' => now()->subDay()->toDateString(),
+            'memo_kind' => 'operational_sales',
+            'subject' => 'Memo tanpa pilihan organisasi dan tanggal',
+            'opening_paragraph' => 'Draft memo.',
+            'items' => [
+                ['name' => 'Barang', 'qty' => 1, 'unit_price' => 100000],
+            ],
+            'action' => 'draft',
+        ])->assertRedirect();
+
+        $memo = Memo::where('subject', 'Memo tanpa pilihan organisasi dan tanggal')->firstOrFail();
+
+        $this->assertSame($division->id, $memo->division_id);
+        $this->assertSame($branch->id, $memo->branch_id);
+        $this->assertSame(now()->toDateString(), $memo->memo_date->toDateString());
+    }
+
     public function test_adh_without_location_is_recognized_as_adh_ho(): void
     {
         $adhRole = new Role(['slug' => 'adh', 'name' => 'ADH', 'label' => 'ADH']);
@@ -142,34 +384,37 @@ class MemoKindsTest extends TestCase
 
     public function test_new_memo_kinds_use_the_standard_item_form_and_save_correct_totals(): void
     {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
         $this->seed();
 
         $administrator = User::where('username', 'admin')->firstOrFail();
         $division = Division::where('code', 'MD')->firstOrFail();
         $branch = Branch::where('name', 'Palembang')->firstOrFail();
+        $administrator->update([
+            'division_id' => $division->id,
+            'branch_id' => Branch::where('name', 'Head Office')->value('id'),
+        ]);
         $memoKinds = [
+            MemoKind::Pengajuan->value,
             'operational_sales',
             'operational_after_sales',
-            'ga_sales',
-            'ga_after_sales',
-            'pembatalan',
             'HO',
         ];
 
         $this->actingAs($administrator)
             ->get(route('memos.create'))
             ->assertOk()
-            ->assertDontSee('<option value="pengajuan perlengkapan kantor">', false)
+            ->assertSee('<option value="pengajuan perlengkapan kantor">Pengajuan Perlengkapan Kantor</option>', false)
             ->assertSee('value="operational_sales"', false)
             ->assertSeeText('Operational - Sales')
             ->assertSee('value="operational_after_sales"', false)
             ->assertSeeText('Operational - After Sales')
-            ->assertSee('value="ga_sales"', false)
-            ->assertSeeText('GA - Sales')
-            ->assertSee('value="ga_after_sales"', false)
-            ->assertSeeText('GA - After Sales')
-            ->assertSee('value="pembatalan"', false)
-            ->assertSeeText('Pembatalan')
+            ->assertDontSee('value="ga_sales"', false)
+            ->assertDontSee('value="ga_after_sales"', false)
+            ->assertDontSee('value="pembatalan"', false)
             ->assertSee('value="HO"', false)
             ->assertSeeText('HO');
 
@@ -231,6 +476,10 @@ class MemoKindsTest extends TestCase
 
     public function test_legacy_assets_memos_keep_their_category_when_edited(): void
     {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
         $this->seed();
 
         $administrator = User::where('username', 'admin')->firstOrFail();
@@ -262,29 +511,42 @@ class MemoKindsTest extends TestCase
             ->assertSee('value="operational_after_sales"', false);
     }
 
-    public function test_pengajuan_cannot_be_selected_for_a_new_memo(): void
+    public function test_pengajuan_perlengkapan_kantor_can_be_selected_for_a_new_memo(): void
     {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
         $this->seed();
 
         $administrator = User::where('username', 'admin')->firstOrFail();
         $division = Division::where('code', 'MD')->firstOrFail();
         $branch = Branch::where('name', 'Palembang')->firstOrFail();
+        $administrator->update([
+            'division_id' => $division->id,
+            'branch_id' => $branch->id,
+        ]);
+
+        $this->actingAs($administrator)
+            ->get(route('memos.create'))
+            ->assertOk()
+            ->assertSee('<option value="pengajuan perlengkapan kantor">Pengajuan Perlengkapan Kantor</option>', false);
 
         $this->actingAs($administrator)
             ->post(route('memos.store'), [
-                'division_id' => $division->id,
-                'branch_id' => $branch->id,
                 'memo_kind' => 'pengajuan perlengkapan kantor',
-                'subject' => 'Jenis memo lama',
+                'subject' => 'Memo pengajuan perlengkapan kantor baru',
                 'opening_paragraph' => 'Draft memo.',
-                'memo_date' => '2026-12-06',
                 'items' => [
                     ['name' => 'Barang', 'qty' => 1, 'unit_price' => 100000],
                 ],
                 'action' => 'draft',
             ])
-            ->assertSessionHasErrors('memo_kind');
+            ->assertRedirect();
 
-        $this->assertDatabaseMissing('memos', ['subject' => 'Jenis memo lama']);
+        $this->assertDatabaseHas('memos', [
+            'subject' => 'Memo pengajuan perlengkapan kantor baru',
+            'memo_kind' => 'pengajuan perlengkapan kantor',
+        ]);
     }
 }

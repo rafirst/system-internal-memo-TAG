@@ -37,14 +37,34 @@ class MemoActionController extends Controller
 
     public function disburse(Request $request, Memo $memo)
     {
-        Gate::authorize('disburse', $memo);
+        if ($request->exists('payment_location')) {
+            Gate::authorize('selectPaymentLocation', $memo);
+        } else {
+            Gate::authorize('disburse', $memo);
+        }
+
         $data = $request->validate([
-            'files' => ['sometimes', 'array', 'min:1', 'max:10'],
+            'payment_location' => ['sometimes', 'string', 'in:head_office'],
+            'files' => ['required', 'array', 'min:1', 'max:10'],
             'files.*' => ['file', 'mimes:jpg,jpeg', 'max:5120'],
         ]);
-        if (! empty($data['files'])) {
-            Gate::authorize('uploadPaymentProof', $memo);
+
+        if (isset($data['payment_location'])) {
+            if ($memo->disbursed_at !== null) {
+                return redirect()->route('payments.show', $memo)
+                    ->with('error', 'Lokasi pembayaran tidak dapat diubah setelah dicairkan.');
+            }
+
+            $memo->update([
+                'payment_location' => $data['payment_location'],
+                'payment_location_selected_by' => $request->user()->id,
+                'payment_location_selected_at' => now(),
+            ]);
+            $memo->refresh();
         }
+
+        Gate::authorize('disburse', $memo);
+        Gate::authorize('uploadPaymentProof', $memo);
 
         try {
             $memo = $this->service->disburse($memo, $request->user());

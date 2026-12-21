@@ -52,6 +52,8 @@ class UserController extends Controller
         'ADH',
         'Supervisor',
         'Staff',
+        'CR',
+        'Concierge',
         'Audit',
         'Direktur',
         'Kepala Keuangan',

@@ -35,7 +35,7 @@ class PaymentWorkflowTest extends TestCase
 
     public function test_payment_list_includes_approved_memos_for_their_submitter_and_finance(): void
     {
-        $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
+        $finance = $this->createUser('Finance', 'finance');
         $submitter = $this->createUser('Pengaju Satu', 'staff');
         $otherSubmitter = $this->createUser('Pengaju Dua', 'staff');
 
@@ -106,27 +106,68 @@ class PaymentWorkflowTest extends TestCase
             ->assertDontSeeText($completedMemo->subject);
     }
 
-    public function test_payment_notes_and_proofs_can_be_saved_while_an_approved_memo_is_partially_paid(): void
+    public function test_finance_can_select_head_office_and_disburse_with_one_submission(): void
     {
         Storage::fake('local');
+
         $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
         $submitter = $this->createUser('Pengaju Memo', 'staff');
-        $memo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Approved');
+        $memo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Belum Dipilih Lokasi');
+
+        $this->actingAs($finance)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertSeeText('Lokasi Pembayaran')
+            ->assertSeeText('Pembayaran HO')
+            ->assertSeeText('Pembayaran Cabang')
+            ->assertSeeText('Pilih dulu siapa yang membayar.')
+            ->assertSeeText('Upload Pembayaran')
+            ->assertDontSeeText('Simpan Lokasi Pembayaran')
+            ->assertDontSee('id="branch-payment-proof-files"', false);
+
+        $this->actingAs($finance)
+            ->post(route('memos.disburse', $memo), [
+                'files' => [UploadedFile::fake()->image('bukti-belum-memilih.jpeg')],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($finance)
+            ->post(route('memos.disburse', $memo), [
+                'payment_location' => 'head_office',
+                'files' => [UploadedFile::fake()->createWithContent('bukti.pdf', "%PDF-1.4\n%%EOF")],
+            ])
+            ->assertSessionHasErrors('files.0');
+
+        $this->assertNull($memo->fresh()->payment_location_selected_by);
+
+        $this->actingAs($finance)
+            ->post(route('memos.disburse', $memo), [
+                'payment_location' => 'head_office',
+                'files' => [UploadedFile::fake()->image('bukti-ho.jpeg')],
+            ])
+            ->assertRedirect(route('payments.show', $memo));
+
+        $this->assertSame($finance->id, $memo->fresh()->payment_location_selected_by);
+        $this->assertSame(MemoStatus::Disbursed, $memo->fresh()->status);
+        $this->assertDatabaseHas('memo_attachments', [
+            'memo_id' => $memo->id,
+            'type' => 'payment_proof',
+            'original_name' => 'bukti-ho.jpeg',
+            'uploaded_by' => $finance->id,
+        ]);
+    }
+
+    public function test_finance_can_add_a_payment_note_while_a_memo_is_ready_for_disbursement(): void
+    {
+        $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
+        $memo = $this->createMemo(
+            $this->createUser('Pengaju Memo', 'staff'),
+            MemoStatus::Approved,
+            'Memo Approved',
+        );
 
         $this->actingAs($finance)
             ->post(route('payments.notes.store', $memo), ['body' => 'Pembayaran dilakukan bertahap.'])
-            ->assertRedirect(route('payments.show', $memo));
-
-        $this->actingAs($finance)
-            ->post(route('payments.proofs.store', $memo), [
-                'files' => [UploadedFile::fake()->image('bukti-parsial.jpg')],
-            ])
-            ->assertRedirect(route('payments.show', $memo));
-
-        $this->actingAs($submitter)
-            ->post(route('payments.documents.store', $memo), [
-                'files' => [UploadedFile::fake()->image('dokumen-pendukung.jpeg')],
-            ])
             ->assertRedirect(route('payments.show', $memo));
 
         $this->assertSame(MemoStatus::Approved, $memo->fresh()->status);
@@ -135,50 +176,85 @@ class PaymentWorkflowTest extends TestCase
             'user_id' => $finance->id,
             'body' => 'Pembayaran dilakukan bertahap.',
         ]);
-        $this->assertDatabaseHas('memo_attachments', [
-            'memo_id' => $memo->id,
-            'type' => 'payment_proof',
-            'original_name' => 'bukti-parsial.jpg',
-            'uploaded_by' => $finance->id,
-        ]);
-        $this->assertDatabaseHas('memo_attachments', [
-            'memo_id' => $memo->id,
-            'type' => 'payment_document',
-            'original_name' => 'dokumen-pendukung.jpeg',
-            'uploaded_by' => $submitter->id,
-        ]);
     }
 
-    public function test_finance_and_submitter_can_exchange_payment_notes_and_files_without_changing_memo_status(): void
+    public function test_finance_can_upload_payment_files_during_disbursement_and_submitter_can_view_them(): void
     {
         Storage::fake('local');
 
         $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
         $submitter = $this->createUser('Pengaju Memo', 'staff');
+        $administrator = $this->createUser('Administrator', 'administrator');
         $otherSubmitter = $this->createUser('Pengaju Lain', 'staff');
-        $memo = $this->createMemo($submitter, MemoStatus::Disbursed, 'Memo Pembayaran');
-        $memo->items()->create([
+        $memo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Pembayaran');
+        $memoItem = $memo->items()->create([
             'name' => 'Pembelian perlengkapan',
             'qty' => 2,
             'unit_price' => 50000,
             'subtotal' => 100000,
         ]);
+        $paymentSelections = $memo->payment_selections;
+        $paymentSelections[0]['items'] = [[
+            'memo_item_id' => $memoItem->id,
+            'name' => $memoItem->name,
+            'description' => $memoItem->description,
+            'quantity' => 2,
+            'amount' => 100000,
+        ]];
+        $memo->update(['payment_selections' => $paymentSelections]);
 
         $this->actingAs($finance)
             ->post(route('payments.notes.store', $memo), ['body' => 'Mohon lampirkan invoice.'])
             ->assertRedirect(route('payments.show', $memo));
 
+        $this->actingAs($submitter)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertDontSeeText('Upload Berkas yang Diminta')
+            ->assertDontSeeText('Catat Pembayaran');
+
         $this->actingAs($finance)
-            ->post(route('payments.proofs.store', $memo), [
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertDontSeeText('Upload Berkas yang Diminta')
+            ->assertSeeText('Catat Pembayaran')
+            ->assertSee('id="payment-proof-files"', false)
+            ->assertDontSee('payment-document-files', false);
+
+        $this->actingAs($administrator)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertDontSeeText('Upload Berkas yang Diminta')
+            ->assertDontSeeText('Catat Pembayaran');
+
+        $this->actingAs($administrator)
+            ->post(route('memos.disburse', $memo), [
+                'files' => [UploadedFile::fake()->image('bukti-nonfinance.jpeg')],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($finance)
+            ->post(route('memos.disburse', $memo), [
+                'payment_location' => 'head_office',
                 'files' => [UploadedFile::fake()->createWithContent('bukti-transfer.pdf', "%PDF-1.4\n%%EOF")],
             ])
             ->assertSessionHasErrors('files.0');
 
         $this->actingAs($finance)
-            ->post(route('payments.proofs.store', $memo), [
+            ->post(route('memos.disburse', $memo), [
+                'payment_location' => 'head_office',
                 'files' => [UploadedFile::fake()->image('bukti-transfer.jpeg')],
             ])
-            ->assertRedirect(route('payments.show', $memo));
+            ->assertRedirect(route('payments.show', $memo))
+            ->assertSessionHas('success', 'Pembayaran berhasil dicatat dan memo ditandai sudah dicairkan.');
+
+        $this->assertSame(MemoStatus::Disbursed, $memo->fresh()->status);
+        $this->assertDatabaseHas('memo_item_payments', [
+            'memo_item_id' => $memoItem->id,
+            'user_id' => $finance->id,
+            'quantity' => 2,
+            'amount' => 100000,
+        ]);
 
         $paymentProof = MemoAttachment::where('memo_id', $memo->id)
             ->where('type', 'payment_proof')
@@ -193,50 +269,27 @@ class PaymentWorkflowTest extends TestCase
             ->assertSeeText('Keuangan')
             ->assertSeeText('Mohon lampirkan invoice.')
             ->assertSeeText('Pembelian perlengkapan')
-            ->assertSeeText('Rp 50.000,-')
-            ->assertSeeText('Terbilang: Seratus Ribu Rupiah')
+            ->assertSeeText('Rp 100.000,-')
             ->assertSeeText('bukti-transfer.jpeg')
-            ->assertSee(route('memos.attachments.preview', [$memo, $paymentProof]));
-
-        $this->actingAs($submitter)
-            ->post(route('payments.documents.store', $memo), [
-                'files' => [UploadedFile::fake()->createWithContent('invoice.docx', 'unsupported document')],
-            ])
-            ->assertSessionHasErrors('files.0');
-
-        $this->actingAs($submitter)
-            ->post(route('payments.documents.store', $memo), [
-                'files' => [UploadedFile::fake()->createWithContent('invoice.pdf', "%PDF-1.4\n%%EOF")],
-            ])
-            ->assertSessionHasErrors('files.0');
-
-        $this->actingAs($submitter)
-            ->post(route('payments.documents.store', $memo), [
-                'files' => [UploadedFile::fake()->image('invoice.jpeg')],
-            ])
-            ->assertRedirect(route('payments.show', $memo));
+            ->assertSee(route('memos.attachments.preview', [$memo, $paymentProof]))
+            ->assertDontSeeText('Upload Berkas yang Diminta');
 
         $this->assertDatabaseHas('payment_notes', [
             'memo_id' => $memo->id,
             'user_id' => $finance->id,
             'body' => 'Mohon lampirkan invoice.',
         ]);
-        $this->assertDatabaseHas('memo_attachments', [
-            'memo_id' => $memo->id,
-            'type' => 'payment_document',
-            'original_name' => 'invoice.jpeg',
-            'uploaded_by' => $submitter->id,
-        ]);
-        $this->assertSame(MemoStatus::Disbursed, $memo->fresh()->status);
-
-        $paymentDocument = MemoAttachment::where('memo_id', $memo->id)
-            ->where('type', 'payment_document')
-            ->firstOrFail();
 
         $this->actingAs($finance)
             ->get(route('payments.show', $memo))
             ->assertOk()
-            ->assertSeeText('invoice.jpeg');
+            ->assertSeeText('bukti-transfer.jpeg');
+
+        $this->actingAs($submitter)
+            ->get(route('memos.show', $memo))
+            ->assertOk()
+            ->assertSeeText('bukti-transfer.jpeg')
+            ->assertSee(route('memos.attachments.preview', [$memo, $paymentProof]));
 
         $this->actingAs($submitter)
             ->get(route('memos.attachments.download', [$memo, $paymentProof]))
@@ -247,7 +300,7 @@ class PaymentWorkflowTest extends TestCase
             ->assertForbidden();
 
         $this->actingAs($otherSubmitter)
-            ->get(route('memos.attachments.download', [$memo, $paymentDocument]))
+            ->get(route('memos.attachments.download', [$memo, $paymentProof]))
             ->assertForbidden();
 
         $this->actingAs($submitter)
@@ -255,10 +308,103 @@ class PaymentWorkflowTest extends TestCase
             ->assertForbidden();
 
         $this->actingAs($finance)
-            ->post(route('payments.documents.store', $memo), [
-                'files' => [UploadedFile::fake()->createWithContent('dokumen.pdf', "%PDF-1.4\n%%EOF")],
+            ->post(route('memos.disburse', $memo), [
+                'files' => [UploadedFile::fake()->image('bukti-setelah-cair.jpeg')],
             ])
             ->assertForbidden();
+    }
+
+    public function test_finance_can_route_payment_to_branch_and_matching_adh_can_disburse_it(): void
+    {
+        Storage::fake('local');
+
+        $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
+        $branch = Branch::create(['name' => 'Palembang', 'city' => 'Palembang']);
+        $submitter = $this->createUser('Pengaju Cabang', 'staff', $branch);
+        $otherBranch = Branch::create(['name' => 'Cabang Lain', 'city' => 'Palembang']);
+        $adh = $this->createUser('ADH Cabang', 'adh', $branch);
+        $otherAdh = $this->createUser('ADH Cabang Lain', 'adh', $otherBranch);
+        $memo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Pembayaran Cabang');
+        $memo->update([
+            'branch_id' => $branch->id,
+            'payment_location' => null,
+            'payment_selections' => [],
+            'total_amount' => 500000,
+        ]);
+
+        $memoItem = $memo->items()->create([
+            'name' => 'Biaya operasional',
+            'qty' => 1,
+            'unit_price' => 500000,
+            'subtotal' => 500000,
+        ]);
+        $this->actingAs($submitter)
+            ->post(route('payments.selection.store', $memo), [
+                'selected_items' => [$memoItem->id],
+                'quantities' => [$memoItem->id => 1],
+                'amounts' => [$memoItem->id => 500000],
+                'invoice' => UploadedFile::fake()->image('invoice-cabang.jpg'),
+            ])
+            ->assertRedirect(route('payments.show', $memo));
+
+        $this->assertNull($memo->fresh()->payment_location_selected_by);
+        $this->actingAs($adh)
+            ->get(route('payments.index'))
+            ->assertOk()
+            ->assertDontSeeText($memo->subject);
+
+        $this->actingAs($finance)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertSeeText('Lokasi Pembayaran')
+            ->assertSeeText('Pembayaran HO')
+            ->assertSeeText('Pembayaran Cabang')
+            ->assertDontSee('id="branch-payment-proof-files"', false);
+
+        $this->actingAs($finance)
+            ->post(route('payments.location.store', $memo), ['payment_location' => 'branch'])
+            ->assertRedirect(route('payments.show', $memo));
+
+        $this->assertSame('branch', $memo->fresh()->payment_location);
+        $this->assertSame($finance->id, $memo->fresh()->payment_location_selected_by);
+
+        $this->actingAs($adh)
+            ->get(route('payments.index'))
+            ->assertOk()
+            ->assertSeeText($memo->subject);
+
+        $this->actingAs($finance)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertSeeText('Menunggu ADH Palembang')
+            ->assertDontSee('id="branch-payment-proof-files"', false);
+
+        $this->actingAs($finance)
+            ->post(route('memos.disburse', $memo), [
+                'files' => [UploadedFile::fake()->image('bukti-finance.jpeg')],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($otherAdh)
+            ->post(route('memos.disburse', $memo), [
+                'files' => [UploadedFile::fake()->image('bukti-adh-lain.jpeg')],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($adh)
+            ->post(route('memos.disburse', $memo), [
+                'files' => [UploadedFile::fake()->image('bukti-adh-cabang.jpeg')],
+            ])
+            ->assertRedirect(route('payments.show', $memo))
+            ->assertSessionHas('success', 'Pembayaran berhasil dicatat dan memo ditandai sudah dicairkan.');
+
+        $this->assertSame(MemoStatus::Disbursed, $memo->fresh()->status);
+        $this->assertSame($adh->id, $memo->fresh()->disbursed_by);
+        $this->assertDatabaseHas('memo_item_payments', [
+            'memo_item_id' => $memoItem->id,
+            'user_id' => $adh->id,
+            'amount' => 500000,
+        ]);
     }
 
     public function test_submitter_uploads_invoice_or_receipt_from_payment_section_to_complete_memo(): void
@@ -267,14 +413,15 @@ class PaymentWorkflowTest extends TestCase
 
         $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
         $submitter = $this->createUser('Pengaju Memo', 'staff');
-        $memo = $this->createMemo($submitter, MemoStatus::Disbursed, 'Memo Menunggu Invoice');
-
+        $memo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Menunggu Invoice');
         $this->actingAs($finance)
-            ->post(route('payments.proofs.store', $memo), [
+            ->post(route('memos.disburse', $memo), [
+                'payment_location' => 'head_office',
                 'files' => [UploadedFile::fake()->image('transfer-proof.jpg')],
             ])
             ->assertRedirect(route('payments.show', $memo));
 
+        $this->assertSame(MemoStatus::Disbursed, $memo->fresh()->status);
         $this->actingAs($submitter)
             ->get(route('payments.show', $memo))
             ->assertOk()
@@ -317,7 +464,7 @@ class PaymentWorkflowTest extends TestCase
             ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg', 'Bukti Kwitansi', 'invoice.jpeg']);
     }
 
-    private function createUser(string $name, string $roleSlug): User
+    private function createUser(string $name, string $roleSlug, ?Branch $branch = null): User
     {
         $role = Role::firstOrCreate(
             ['slug' => $roleSlug],
@@ -331,7 +478,7 @@ class PaymentWorkflowTest extends TestCase
             'password' => 'password',
             'role_id' => $role->id,
             'division_id' => $this->division->id,
-            'branch_id' => $this->branch->id,
+            'branch_id' => $branch?->id ?? $this->branch->id,
             'is_active' => true,
         ]);
     }
@@ -348,6 +495,9 @@ class PaymentWorkflowTest extends TestCase
             'total_amount' => 100000,
             'memo_date' => now()->toDateString(),
             'status' => $status,
+            'payment_location' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true)
+                ? (in_array(strtolower($this->branch->name), ['head office', 'kantor pusat'], true) ? 'head_office' : 'branch')
+                : null,
             'payment_selections' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true)
                 ? [[
                     'revision' => 1,

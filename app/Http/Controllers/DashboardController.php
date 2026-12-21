@@ -28,7 +28,7 @@ class DashboardController extends Controller
             ->with($with)->latest('submitted_at')->get();
 
         // Antrian pencairan (Admin Keuangan)
-        $toDisburse = $user->hasRole('admin_keuangan')
+        $toDisburse = $user->isFinance()
             ? Memo::where('status', MemoStatus::Approved->value)
                 ->whereJsonLength('payment_selections', '>', 0)
                 ->with($with)->latest('approved_at')->get()

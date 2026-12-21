@@ -53,12 +53,27 @@ class MemoPolicyTest extends TestCase
             ->assertOk();
 
         $this->post(route('memos.store'), [
-            'memo_kind' => 'assets',
+            'memo_kind' => 'pameran',
             'subject' => 'Perlengkapan divisi',
             'opening_paragraph' => 'Dengan Hormat,',
-            'memo_date' => '2026-11-16',
-            'items' => [
-                ['name' => 'Perlengkapan', 'qty' => 1, 'unit_price' => 100000],
+            'pameran' => [
+                'location' => 'Palembang',
+                'event_date' => '2026-11-20',
+                'duration' => '1 Hari',
+                'display_unit' => 'Alphard',
+                'sp_tools' => 'Banner',
+                'display_pic' => 'Staff Marcomm',
+                'loading_in' => 'Staff Marcomm',
+                'loading_in_time' => '08.00',
+                'loading_out' => 'PDC',
+                'loading_out_time' => '18.00',
+                'sp_tools_pic' => 'Marcomm',
+                'cleaning_pic' => 'PDC',
+                'marketing_programs' => 'Program pengenalan produk',
+                'budget_min' => 100000,
+                'budget_max' => 200000,
+                'prospect_target' => 10,
+                'spk_target' => 1,
             ],
             'action' => 'draft',
         ])->assertRedirect();
@@ -85,7 +100,7 @@ class MemoPolicyTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->assertFalse((new MemoPolicy)->create($supervisorWithoutBranch));
+        $this->assertTrue((new MemoPolicy)->create($supervisorWithoutBranch));
     }
 
     public function test_submitter_can_delete_pending_memo_before_first_approval(): void

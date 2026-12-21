@@ -14,6 +14,7 @@ enum MemoKind: string
     case GAAfterSales = 'ga_after_sales';
     case Pembatalan = 'pembatalan';
     case HO = 'HO';
+    case CR = 'CR';
 
     public function label(): string
     {
@@ -26,6 +27,7 @@ enum MemoKind: string
             self::GAAfterSales => 'GA - After Sales',
             self::Pembatalan => 'Pembatalan',
             self::HO => 'HO',
+            self::CR => 'CR',
         };
     }
 
@@ -40,14 +42,15 @@ enum MemoKind: string
     public function approverLabels(): array
     {
         return match ($this) {
-            self::Pengajuan => ['ADMIN', 'ADH CABANG', 'FINANCE', 'ADH HO'],
-            self::OperationalSales => ['ADH CABANG', 'KEPALA CABANG', 'FINANCE', 'ADH HO', 'DIREKTUR'],
+            self::Pengajuan => ['ADH CABANG', 'ADH HO', 'FINANCE'],
+            self::OperationalSales => ['ADH CABANG', 'KEPALA CABANG', 'ADH HO', 'FINANCE', 'DIREKTUR'],
             self::OperationalAfterSales => ['ADH CABANG', 'KEPALA BENGKEL', 'KEPALA CABANG', 'FINANCE', 'ADH HO', 'DIREKTUR'],
             self::GASales => ['ADH CABANG', 'KACAB', 'HRD HO', 'FINANCE', 'DIREKTUR'],
             self::GAAfterSales => ['ADH CABANG', 'KABENG', 'KACAB', 'HRD HO', 'FINANCE', 'DIREKTUR'],
             self::Pembatalan => ['STOCK HO', 'ADH', 'FINANCE'],
             self::HO => ['ADH', 'FINANCE', 'DIREKTUR', 'MARKOM'],
             self::Pameran => ['KEPALA CABANG'],
+            self::CR => ['ADH CABANG', 'KACAB', 'CONCIERGE', 'SPV MARCOMM', 'FINANCE', 'DIREKTUR'],
         };
     }
 
@@ -57,6 +60,76 @@ enum MemoKind: string
     public static function approverLabelsFor(string $value): array
     {
         return self::tryFrom($value)?->approverLabels() ?? [];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function approverLabelsForSubmitter(string $value, User $submitter): array
+    {
+        $labels = self::approverLabelsFor($value);
+        if (! self::isHeadOfficeUser($submitter)) {
+            return $labels;
+        }
+
+        $excludedLabels = $value === self::CR->value
+            ? ['ADH CABANG', 'KACAB']
+            : ['ADH CABANG'];
+
+        return array_values(array_filter($labels, fn (string $label): bool => ! in_array($label, $excludedLabels, true)));
+    }
+
+    public static function headOfficePengajuanSignaturePriority(string $approverRoleSlug): int
+    {
+        return match ($approverRoleSlug) {
+            'adh', 'admin_finance' => 0,
+            'admin_keuangan', 'finance' => 2,
+            default => 1,
+        };
+    }
+
+    public function canBeSubmittedBy(User $user): bool
+    {
+        return match ($this) {
+            self::Pengajuan, self::OperationalSales, self::OperationalAfterSales => $user->hasRole(
+                'administrator',
+                'admin',
+                'admin_keuangan',
+                'admin_finance',
+                'admin_kontrak',
+                'stock_ho',
+            ) || self::isCrOrConciergeUser($user),
+            self::GASales, self::GAAfterSales => $user->hasRole('ga', 'hrd'),
+            self::Pembatalan => $user->hasRole('stock_ho'),
+            self::HO => self::isHeadOfficeUser($user),
+            self::Pameran => self::isMarcommUser($user),
+            self::CR => self::isCrOrConciergeUser($user),
+        };
+    }
+
+    /**
+     * @return array<int, self>
+     */
+    public static function availableForSubmitter(User $user): array
+    {
+        return array_values(array_filter(self::cases(), fn (self $memoKind): bool => $memoKind->canBeSubmittedBy($user)));
+    }
+
+    public static function isHeadOfficeUser(User $user): bool
+    {
+        return $user->office_type === 'head_office'
+            || strtolower(trim((string) $user->branch?->name)) === 'head office';
+    }
+
+    private static function isMarcommUser(User $user): bool
+    {
+        return $user->division?->code === 'MD'
+            || strtolower(trim((string) $user->division?->name)) === 'marcomm';
+    }
+
+    private static function isCrOrConciergeUser(User $user): bool
+    {
+        return in_array(strtolower(trim((string) $user->role?->slug)), ['cr', 'concierge'], true);
     }
 
     /**
@@ -117,6 +190,18 @@ enum MemoKind: string
         }
         if (str_contains($jabatan, 'markom') || str_contains($jabatan, 'marketing') || str_contains($jabatan, 'marketing communication')) {
             $labels[] = 'MARKOM';
+        }
+        if (
+            $roleSlug === 'concierge'
+            || str_contains($jabatan, 'concierge')
+        ) {
+            $labels[] = 'CONCIERGE';
+        }
+        if (
+            ($roleSlug === 'spv' && self::isMarcommUser($user))
+            || str_contains($jabatan, 'spv marcomm')
+        ) {
+            $labels[] = 'SPV MARCOMM';
         }
 
         return array_values(array_unique($labels));

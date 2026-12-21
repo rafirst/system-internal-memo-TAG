@@ -92,6 +92,8 @@
     $paymentTableTotal = $showRevisedPaymentTable
         ? data_get($latestPaymentSelection, 'total')
         : $memo->total_amount;
+    $paidTotal = $memo->items->sum(fn ($item) => (float) $item->payments->sum('amount'));
+    $remainingTotal = max(0, (float) $memo->total_amount - $paidTotal);
     $lastDenied = $memo->status === MemoStatus::Denied
         ? $currentApprovals->first(fn ($approval) => $approval->status === ApprovalStatus::Denied)
         : null;
@@ -278,9 +280,6 @@
                     @if($latestPaymentSelection && ! $showRevisedPaymentTable)
                         @include('payments.partials.selection-summary')
                     @endif
-                    @can('disburse', $memo)
-                        @include('payments.partials.finance-disbursement')
-                    @endcan
                 @else
                 @can('disburse', $memo)
                     <form
@@ -457,13 +456,7 @@
                                     @can('disburse', $memo)
                                         <span x-text="formatPaymentCurrency(paymentTotal)">{{ Format::rupiah(0) }}</span>
                                     @else
-                                        {{ Format::rupiah($remainingItems->sum(function ($item) {
-                                            $paidQuantity = (int) $item->payments->sum('quantity');
-                                            $paidAmount = (float) $item->payments->sum('amount');
-                                            return $item->qty !== null
-                                                ? (float) $item->unit_price * max(0, (int) $item->qty - $paidQuantity)
-                                                : max(0, (float) $item->subtotal - $paidAmount);
-                                        })) }}
+                                        {{ Format::rupiah($remainingTotal) }}
                                     @endcan
                                 </td>
                             </tr>
@@ -475,15 +468,6 @@
                                         @can('disburse', $memo)
                                             <span x-text="paymentTotalInWords(paymentTotal)">{{ Terbilang::rupiah(0) }}</span>
                                         @else
-                                            @php
-                                                $remainingTotal = $remainingItems->sum(function ($item) {
-                                                    $paidQuantity = (int) $item->payments->sum('quantity');
-                                                    $paidAmount = (float) $item->payments->sum('amount');
-                                                    return $item->qty !== null
-                                                        ? (float) $item->unit_price * max(0, (int) $item->qty - $paidQuantity)
-                                                        : max(0, (float) $item->subtotal - $paidAmount);
-                                                });
-                                            @endphp
                                             {{ Terbilang::rupiah($remainingTotal) }}
                                         @endcan
                                     </span>
@@ -564,11 +548,7 @@
                 </section>
             @endif
 
-            @if($paymentPage || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true))
-                @include('payments.partials.proofs')
-            @endif
-
-            @foreach(['supporting' => 'Lampiran Pendukung', 'payment_invoice' => 'Invoice/Kwitansi Verifikasi'] as $type => $title)
+            @foreach(['supporting' => 'Berkas Pengajuan', 'payment_invoice' => 'Invoice/Kwitansi Verifikasi'] as $type => $title)
                 @php
                     $files = $memo->attachments->where('type', $type);
                 @endphp
@@ -610,6 +590,14 @@
                     </section>
                 @endif
             @endforeach
+
+            @if($memo->status === MemoStatus::Approved)
+                @include('payments.partials.finance-disbursement')
+            @endif
+
+            @if($paymentPage || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true))
+                @include('payments.partials.proofs')
+            @endif
 
             @if($paymentPage)
                 @include('payments.partials.management')
