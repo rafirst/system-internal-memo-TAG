@@ -64,7 +64,7 @@
         'date' => $memo->submitted_at?->format('d/m/Y'),
         'state' => $memo->submitted_at ? 'submitted' : 'waiting',
     ];
-    $final = in_array($memo->status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true);
+    $final = in_array($memo->status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::LegacyCompleted], true);
     $logo = public_path('assets/images/Logo-TAG.png');
 
     $cell = function ($a) {

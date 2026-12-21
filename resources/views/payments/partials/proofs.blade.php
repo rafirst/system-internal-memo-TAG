@@ -40,7 +40,7 @@
     </div>
 </section>
 
-@if($memo->attachments->where('type', 'realization')->isNotEmpty() || auth()->user()->can('uploadRealization', $memo))
+@if($memo->attachments->where('type', 'realization')->isNotEmpty())
     <section class="rounded-xl border border-slate-100 bg-white p-3 shadow-sm sm:p-4" aria-label="Bukti Kwitansi">
         <h2 class="flex items-center gap-2 text-xs font-bold text-slate-800">
             <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
@@ -48,22 +48,6 @@
             </span>
             Bukti Barang
         </h2>
-
-        @can('uploadRealization', $memo)
-            <form method="POST" action="{{ route('memos.realization', $memo) }}" enctype="multipart/form-data" class="mt-3">
-                @csrf
-                <label for="realization-proof-files" x-data="{ realizationProofNames: [] }" class="relative block cursor-pointer rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center transition hover:border-rose-300 hover:bg-rose-50/40">
-                    <svg class="mx-auto mb-2 h-8 w-8 text-rose-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3" />
-                    </svg>
-                    <span class="mb-1 block text-sm font-semibold text-slate-700" x-text="realizationProofNames.length ? 'File siap diunggah' : 'Pilih file untuk diunggah'"></span>
-                    <span class="block text-[11px] text-slate-500" x-text="realizationProofNames.length ? realizationProofNames.join(', ') : 'Bisa memilih beberapa file sekaligus.'"></span>
-                    <input id="realization-proof-files" type="file" name="files[]" multiple required accept=".jpg,.jpeg,image/jpeg" @change="realizationProofNames = Array.from($event.target.files).map(file => file.name)" class="absolute inset-0 h-full w-full cursor-pointer opacity-0">
-                </label>
-                <p class="mt-1 text-[10px] text-slate-500">JPG, JPEG · Maksimal 5 MB per file</p>
-                <button class="mt-2 w-full rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700">Unggah &amp; Selesaikan</button>
-            </form>
-        @endcan
 
         <div class="mt-4 border-t border-slate-100 pt-4">
             <h3 class="mb-2 text-xs font-bold text-slate-800">Dokumen Tersimpan</h3>

@@ -110,7 +110,9 @@ class MemoPolicy
 
     public function uploadRealization(User $user, Memo $memo): bool
     {
-        return $memo->submitter_id === $user->id && $memo->status === MemoStatus::Disbursed;
+        return $memo->submitter_id === $user->id
+            && $memo->status === MemoStatus::Disbursed
+            && ! $memo->attachments()->where('type', 'realization')->exists();
     }
 
     public function viewPayment(User $user, Memo $memo): bool
@@ -132,7 +134,7 @@ class MemoPolicy
                 && $memo->hasPaymentSelectionForApprovalRound($memo->round);
         }
 
-        return in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true)
+        return in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::LegacyCompleted], true)
             && (
                 $user->hasRole('administrator')
                 || $user->isFinance()

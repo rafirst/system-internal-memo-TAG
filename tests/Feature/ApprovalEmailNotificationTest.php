@@ -20,7 +20,7 @@ class ApprovalEmailNotificationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_approval_disbursement_and_completion_notify_the_required_recipients(): void
+    public function test_approval_disbursement_and_realization_upload_notify_the_required_recipients(): void
     {
         $this->seed();
         Notification::fake();
@@ -112,7 +112,7 @@ class ApprovalEmailNotificationTest extends TestCase
         $this->assertNotificationSentTo($staff, 'Dana telah dicairkan');
         $this->assertNotificationSentTo($supervisor, 'Dana telah dicairkan');
 
-        $service->complete($memo->fresh(), $staff, [
+        $service->storeRealization($memo->fresh(), $staff, [
             UploadedFile::fake()->createWithContent('bukti.pdf', '%PDF-1.4 bukti'),
         ]);
         $this->assertNotificationSentTo($finance, 'Bukti realisasi diunggah');

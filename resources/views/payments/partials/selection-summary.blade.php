@@ -1,7 +1,7 @@
 @php
     $selection = $memo->latestPaymentSelection();
     $selectionItems = collect(data_get($selection, 'items', []));
-    $isPaid = in_array($memo->status, [\App\Enums\MemoStatus::Disbursed, \App\Enums\MemoStatus::Completed], true);
+    $isPaid = in_array($memo->status, [\App\Enums\MemoStatus::Disbursed, \App\Enums\MemoStatus::LegacyCompleted], true);
 @endphp
 
 @if($selection)

@@ -28,7 +28,6 @@ class PaymentController extends Controller
             'status' => ['nullable', 'string', 'in:'.implode(',', [
                 MemoStatus::Approved->value,
                 MemoStatus::Disbursed->value,
-                MemoStatus::Completed->value,
             ])],
             'date_from' => ['nullable', 'date'],
             'date_to' => $dateToRules,
@@ -36,11 +35,11 @@ class PaymentController extends Controller
 
         $user = $request->user();
         $memos = Memo::query()
-            ->whereIn('status', [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed])
+            ->whereIn('status', [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::LegacyCompleted])
             ->when(
                 $user->isFinance(),
                 fn ($query) => $query->where(function ($approvedQuery): void {
-                    $approvedQuery->whereIn('status', [MemoStatus::Disbursed, MemoStatus::Completed])
+                    $approvedQuery->whereIn('status', [MemoStatus::Disbursed, MemoStatus::LegacyCompleted])
                         ->orWhere(fn ($query) => $query
                             ->where('status', MemoStatus::Approved)
                             ->whereJsonLength('payment_selections', '>', 0));
@@ -55,14 +54,20 @@ class PaymentController extends Controller
                             ->where('status', MemoStatus::Approved)
                             ->where('payment_location', 'branch')
                             ->whereNotNull('payment_location_selected_by'))
-                        ->orWhereIn('status', [MemoStatus::Disbursed, MemoStatus::Completed])),
+                        ->orWhereIn('status', [MemoStatus::Disbursed, MemoStatus::LegacyCompleted])),
             )
             ->when(
                 ! $user->hasRole('administrator') && ! $user->isFinance() && ! $user->isAdh(),
                 fn ($query) => $query->where('submitter_id', $user->id),
             )
             ->when($filters['division_id'] ?? null, fn ($query, $divisionId) => $query->where('division_id', $divisionId))
-            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->when($filters['status'] ?? null, function ($query, $status): void {
+                $statuses = $status === MemoStatus::Disbursed->value
+                    ? [MemoStatus::Disbursed, MemoStatus::LegacyCompleted]
+                    : [$status];
+
+                $query->whereIn('status', $statuses);
+            })
             ->when(
                 ($filters['date_from'] ?? null) || ($filters['date_to'] ?? null),
                 function ($query) use ($filters): void {
@@ -74,7 +79,7 @@ class PaymentController extends Controller
                                     ->when($filters['date_to'] ?? null, fn ($query, $date) => $query->whereDate('approved_at', '<=', $date));
                             })
                             ->orWhere(function ($disbursedQuery) use ($filters): void {
-                                $disbursedQuery->whereIn('status', [MemoStatus::Disbursed, MemoStatus::Completed])
+                                $disbursedQuery->whereIn('status', [MemoStatus::Disbursed, MemoStatus::LegacyCompleted])
                                     ->when($filters['date_from'] ?? null, fn ($query, $date) => $query->whereDate('disbursed_at', '>=', $date))
                                     ->when($filters['date_to'] ?? null, fn ($query, $date) => $query->whereDate('disbursed_at', '<=', $date));
                             });
@@ -95,7 +100,7 @@ class PaymentController extends Controller
         return view('payments.index', [
             'memos' => $memos,
             'divisions' => Division::orderBy('name')->get(['id', 'name']),
-            'statuses' => [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed],
+            'statuses' => [MemoStatus::Approved, MemoStatus::Disbursed],
         ]);
     }
 

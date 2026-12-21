@@ -499,7 +499,7 @@
             </section>
                 @endif
 
-            @if(in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true) && $latestPaymentSelection)
+            @if(in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::LegacyCompleted], true) && $latestPaymentSelection)
                 @include('payments.partials.selection-summary')
             @endif
 
@@ -595,7 +595,7 @@
                 @include('payments.partials.finance-disbursement')
             @endif
 
-            @if($paymentPage || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::Completed], true))
+            @if($paymentPage || in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::LegacyCompleted], true) || auth()->user()->can('disburse', $memo))
                 @include('payments.partials.proofs')
             @endif
 
@@ -615,10 +615,8 @@
                     </h2>
                     <x-status-badge :status="$memo->status" class="px-2 py-0.5 text-[9px]" />
                 </div>
-                @if($memo->status === MemoStatus::Disbursed && $memo->disbursed_at)
+                @if(in_array($memo->status, [MemoStatus::Disbursed, MemoStatus::LegacyCompleted], true) && $memo->disbursed_at)
                     <p class="mt-2 text-[10px] text-slate-500">Dicairkan {{ $memo->disbursed_at->format('d/m/Y H:i') }}</p>
-                @elseif($memo->status === MemoStatus::Completed && $memo->completed_at)
-                    <p class="mt-2 text-[10px] text-slate-500">Selesai {{ $memo->completed_at->format('d/m/Y H:i') }}</p>
                 @endif
             </section>
 

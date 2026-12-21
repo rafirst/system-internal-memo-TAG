@@ -25,6 +25,10 @@ class MemoController extends Controller
 
     public function index(Request $request)
     {
+        $statuses = array_values(array_filter(
+            MemoStatus::cases(),
+            fn (MemoStatus $status) => $status !== MemoStatus::LegacyCompleted,
+        ));
         $dateToRules = ['nullable', 'date'];
         if ($request->filled('date_from')) {
             $dateToRules[] = 'after_or_equal:date_from';
@@ -34,7 +38,7 @@ class MemoController extends Controller
             'q' => ['nullable', 'string', 'max:255'],
             'status' => ['nullable', 'string', 'in:'.implode(',', array_map(
                 fn (MemoStatus $status) => $status->value,
-                MemoStatus::cases(),
+                $statuses,
             ))],
             'division_id' => ['nullable', 'integer', 'exists:divisions,id'],
             'date_from' => ['nullable', 'date'],
@@ -43,7 +47,13 @@ class MemoController extends Controller
 
         $memos = Memo::visibleTo($request->user())
             ->with(['submitter', 'onBehalfOf', 'division'])
-            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->when($filters['status'] ?? null, function ($query, $status): void {
+                $statuses = $status === MemoStatus::Disbursed->value
+                    ? [MemoStatus::Disbursed->value, MemoStatus::LegacyCompleted->value]
+                    : [$status];
+
+                $query->whereIn('status', $statuses);
+            })
             ->when($filters['division_id'] ?? null, fn ($query, $divisionId) => $query->where('division_id', $divisionId))
             ->when($filters['date_from'] ?? null, fn ($query, $date) => $query->whereDate('memo_date', '>=', $date))
             ->when($filters['date_to'] ?? null, fn ($query, $date) => $query->whereDate('memo_date', '<=', $date))
@@ -58,7 +68,7 @@ class MemoController extends Controller
 
         return view('memos.index', [
             'memos' => $memos,
-            'statuses' => MemoStatus::cases(),
+            'statuses' => $statuses,
             'divisions' => Division::orderBy('name')->get(['id', 'name']),
         ]);
     }

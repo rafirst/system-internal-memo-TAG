@@ -88,7 +88,7 @@ class MemoActionController extends Controller
             'files.*' => ['file', 'mimes:jpg,jpeg', 'max:5120'],
         ], [], ['files' => 'Bukti invoice atau kwitansi', 'files.*' => 'Bukti invoice atau kwitansi']);
 
-        return $this->run($memo, fn () => $this->service->complete($memo, $request->user(), $data['files']), 'Bukti realisasi tersimpan. Memo selesai.');
+        return $this->run($memo, fn () => $this->service->storeRealization($memo, $request->user(), $data['files']), 'Bukti barang berhasil diunggah.');
     }
 
     private function run(Memo $memo, callable $action, string $success)

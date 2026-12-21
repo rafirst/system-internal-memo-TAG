@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ApprovalStatus;
 use App\Enums\MemoStatus;
 use App\Models\Branch;
 use App\Models\Division;
 use App\Models\Memo;
+use App\Models\MemoApproval;
 use App\Models\MemoAttachment;
 use App\Models\Role;
 use App\Models\User;
@@ -40,7 +42,7 @@ class PaymentWorkflowTest extends TestCase
         $otherSubmitter = $this->createUser('Pengaju Dua', 'staff');
 
         $disbursedMemo = $this->createMemo($submitter, MemoStatus::Disbursed, 'Memo Dicairkan');
-        $completedMemo = $this->createMemo($submitter, MemoStatus::Completed, 'Memo Selesai');
+        $realizedMemo = $this->createMemo($submitter, MemoStatus::Disbursed, 'Memo Bukti Barang Terunggah');
         $otherMemo = $this->createMemo($otherSubmitter, MemoStatus::Disbursed, 'Memo Pengaju Lain');
         $approvedMemo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Menunggu Pembayaran');
 
@@ -48,7 +50,7 @@ class PaymentWorkflowTest extends TestCase
             ->get(route('payments.index'))
             ->assertOk()
             ->assertSeeText($disbursedMemo->subject)
-            ->assertSeeText($completedMemo->subject)
+            ->assertSeeText($realizedMemo->subject)
             ->assertSeeText($approvedMemo->subject)
             ->assertDontSeeText($otherMemo->subject)
             ->assertSeeText('Tanggal Approval / Dicairkan');
@@ -69,7 +71,7 @@ class PaymentWorkflowTest extends TestCase
             ->get(route('payments.index'))
             ->assertOk()
             ->assertSeeText($disbursedMemo->subject)
-            ->assertSeeText($completedMemo->subject)
+            ->assertSeeText($realizedMemo->subject)
             ->assertSeeText($otherMemo->subject)
             ->assertSeeText($approvedMemo->subject);
 
@@ -77,18 +79,18 @@ class PaymentWorkflowTest extends TestCase
             ->get(route('memos.show', $approvedMemo))
             ->assertRedirect(route('payments.show', $approvedMemo));
 
-        $filterDate = $completedMemo->disbursed_at->toDateString();
+        $filterDate = $realizedMemo->disbursed_at->toDateString();
 
         $this->actingAs($finance)
             ->get(route('payments.index', [
-                'q' => 'Memo Selesai',
+                'q' => 'Memo Bukti Barang Terunggah',
                 'division_id' => $this->division->id,
-                'status' => MemoStatus::Completed->value,
+                'status' => MemoStatus::Disbursed->value,
                 'date_from' => $filterDate,
                 'date_to' => $filterDate,
             ]))
             ->assertOk()
-            ->assertSeeText($completedMemo->subject)
+            ->assertSeeText($realizedMemo->subject)
             ->assertDontSeeText($disbursedMemo->subject)
             ->assertDontSeeText($otherMemo->subject);
 
@@ -103,7 +105,7 @@ class PaymentWorkflowTest extends TestCase
             ->assertOk()
             ->assertSeeText($approvedMemo->subject)
             ->assertDontSeeText($disbursedMemo->subject)
-            ->assertDontSeeText($completedMemo->subject);
+            ->assertDontSeeText($realizedMemo->subject);
     }
 
     public function test_finance_can_select_head_office_and_disburse_with_one_submission(): void
@@ -217,7 +219,7 @@ class PaymentWorkflowTest extends TestCase
             ->get(route('payments.show', $memo))
             ->assertOk()
             ->assertDontSeeText('Upload Berkas yang Diminta')
-            ->assertSeeText('Catat Pembayaran')
+            ->assertSeeText('Upload Pembayaran')
             ->assertSee('id="payment-proof-files"', false)
             ->assertDontSee('payment-document-files', false);
 
@@ -368,6 +370,24 @@ class PaymentWorkflowTest extends TestCase
         $this->assertSame('branch', $memo->fresh()->payment_location);
         $this->assertSame($finance->id, $memo->fresh()->payment_location_selected_by);
 
+        MemoApproval::create([
+            'memo_id' => $memo->id,
+            'round' => 1,
+            'step_order' => 1,
+            'approver_role_id' => $adh->role_id,
+            'assigned_approver_id' => $adh->id,
+            'status' => ApprovalStatus::Approved,
+            'acted_by' => $adh->id,
+            'acted_at' => now(),
+        ]);
+
+        $this->actingAs($adh)
+            ->get(route('memos.show', $memo))
+            ->assertOk()
+            ->assertSeeText('Bukti Pembayaran')
+            ->assertSeeText('Belum ada bukti pembayaran')
+            ->assertSeeText('Upload & Catat Pembayaran');
+
         $this->actingAs($adh)
             ->get(route('payments.index'))
             ->assertOk()
@@ -405,9 +425,28 @@ class PaymentWorkflowTest extends TestCase
             'user_id' => $adh->id,
             'amount' => 500000,
         ]);
+
+        $paymentProof = MemoAttachment::query()
+            ->where('memo_id', $memo->id)
+            ->where('type', 'payment_proof')
+            ->firstOrFail();
+
+        $this->actingAs($adh)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertSeeText('bukti-adh-cabang.jpeg')
+            ->assertSee(route('memos.attachments.preview', [$memo, $paymentProof]));
+
+        $this->actingAs($adh)
+            ->get(route('memos.attachments.preview', [$memo, $paymentProof]))
+            ->assertOk();
+
+        $this->actingAs($otherAdh)
+            ->get(route('memos.attachments.preview', [$memo, $paymentProof]))
+            ->assertForbidden();
     }
 
-    public function test_submitter_uploads_invoice_or_receipt_from_payment_section_to_complete_memo(): void
+    public function test_submitter_uploads_realization_without_changing_disbursed_status(): void
     {
         Storage::fake('local');
 
@@ -425,11 +464,11 @@ class PaymentWorkflowTest extends TestCase
         $this->actingAs($submitter)
             ->get(route('payments.show', $memo))
             ->assertOk()
-            ->assertSeeText('Bukti Kwitansi')
-            ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg', 'Bukti Kwitansi'])
+            ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg'])
             ->assertDontSeeText('Bukti Invoice atau Bukti Kwitansi')
             ->assertDontSeeText('Upload Berkas yang Diminta')
-            ->assertDontSeeText('Unggah Bukti Realisasi');
+            ->assertDontSeeText('Unggah Bukti Barang')
+            ->assertDontSee('realization-proof-files', false);
 
         $this->actingAs($submitter)
             ->post(route('memos.realization', $memo), [
@@ -445,7 +484,8 @@ class PaymentWorkflowTest extends TestCase
             ])
             ->assertRedirect(route('memos.show', $memo));
 
-        $this->assertSame(MemoStatus::Completed, $memo->fresh()->status);
+        $this->assertSame(MemoStatus::Disbursed, $memo->fresh()->status);
+        $this->assertNotNull($memo->fresh()->completed_at);
         $this->assertDatabaseHas('memo_attachments', [
             'memo_id' => $memo->id,
             'type' => 'realization',
@@ -456,12 +496,19 @@ class PaymentWorkflowTest extends TestCase
         $this->actingAs($submitter)
             ->get(route('memos.show', $memo))
             ->assertOk()
-            ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg', 'Bukti Kwitansi', 'invoice.jpeg']);
+            ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg', 'Bukti Barang', 'invoice.jpeg'])
+            ->assertDontSee('realization-proof-files', false);
 
         $this->actingAs($finance)
             ->get(route('payments.show', $memo))
             ->assertOk()
-            ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg', 'Bukti Kwitansi', 'invoice.jpeg']);
+            ->assertSeeInOrder(['Bukti Pembayaran', 'transfer-proof.jpg', 'Bukti Barang', 'invoice.jpeg']);
+
+        $this->actingAs($submitter)
+            ->post(route('memos.realization', $memo), [
+                'files' => [UploadedFile::fake()->image('invoice-kedua.jpeg')],
+            ])
+            ->assertForbidden();
     }
 
     private function createUser(string $name, string $roleSlug, ?Branch $branch = null): User
@@ -495,10 +542,10 @@ class PaymentWorkflowTest extends TestCase
             'total_amount' => 100000,
             'memo_date' => now()->toDateString(),
             'status' => $status,
-            'payment_location' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true)
+            'payment_location' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed], true)
                 ? (in_array(strtolower($this->branch->name), ['head office', 'kantor pusat'], true) ? 'head_office' : 'branch')
                 : null,
-            'payment_selections' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true)
+            'payment_selections' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed], true)
                 ? [[
                     'revision' => 1,
                     'approval_round' => 1,
@@ -509,9 +556,9 @@ class PaymentWorkflowTest extends TestCase
                     'items' => [],
                 ]]
                 : [],
-            'approved_at' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed, MemoStatus::Completed], true) ? now() : null,
-            'disbursed_at' => in_array($status, [MemoStatus::Disbursed, MemoStatus::Completed], true) ? now() : null,
-            'completed_at' => $status === MemoStatus::Completed ? now() : null,
+            'approved_at' => in_array($status, [MemoStatus::Approved, MemoStatus::Disbursed], true) ? now() : null,
+            'disbursed_at' => $status === MemoStatus::Disbursed ? now() : null,
+            'completed_at' => null,
         ]);
     }
 }

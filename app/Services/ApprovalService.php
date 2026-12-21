@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Storage;
 
 /**
  * Seluruh aturan alur memo ada di sini:
- * submit -> approve/deny -> verifikasi pengaju -> disburse -> complete.
+ * submit -> approve/deny -> verifikasi pengaju -> disburse -> realization.
  * Semua pelanggaran aturan dilempar sebagai DomainException (pesan siap tampil ke user).
  */
 class ApprovalService
@@ -475,7 +475,7 @@ class ApprovalService
     }
 
     /** @param  array<int, UploadedFile>  $files */
-    public function complete(Memo $memo, User $actor, array $files): Memo
+    public function storeRealization(Memo $memo, User $actor, array $files): Memo
     {
         $memo = DB::transaction(function () use ($memo, $actor, $files) {
             $memo = Memo::lockForUpdate()->findOrFail($memo->id);
@@ -489,9 +489,12 @@ class ApprovalService
             if (count($files) === 0) {
                 throw new DomainException('Minimal satu file bukti realisasi harus diunggah.');
             }
+            if ($memo->attachments()->where('type', 'realization')->exists()) {
+                throw new DomainException('Bukti realisasi sudah diunggah.');
+            }
 
             $this->attach($memo, $files, 'realization', $actor);
-            $memo->update(['status' => MemoStatus::Completed, 'completed_at' => now()]);
+            $memo->update(['completed_at' => now()]);
 
             return $memo;
         });

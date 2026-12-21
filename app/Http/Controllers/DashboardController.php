@@ -34,9 +34,13 @@ class DashboardController extends Controller
                 ->with($with)->latest('approved_at')->get()
             : collect();
 
-        // Memo milik sendiri yang butuh tindakan: revisi (denied) atau unggah realisasi (disbursed)
+        // Memo milik sendiri yang butuh tindakan: revisi atau unggah realisasi.
         $mine = Memo::where('submitter_id', $user->id)
-            ->whereIn('status', [MemoStatus::Denied->value, MemoStatus::Disbursed->value, MemoStatus::Draft->value])
+            ->where(fn ($query) => $query
+                ->whereIn('status', [MemoStatus::Denied->value, MemoStatus::Draft->value])
+                ->orWhere(fn ($disbursed) => $disbursed
+                    ->where('status', MemoStatus::Disbursed->value)
+                    ->whereDoesntHave('attachments', fn ($attachments) => $attachments->where('type', 'realization'))))
             ->with($with)->latest()->get();
 
         $counts = Memo::visibleTo($user)

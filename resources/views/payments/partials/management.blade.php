@@ -1,4 +1,4 @@
-  {{-- 
+  {{--
 <section class="rounded-xl border border-slate-100 bg-white p-3 shadow-sm sm:p-4" aria-label="Catatan Keuangan">
   <h2 class="flex items-center gap-2 text-xs font-bold text-slate-800">
         <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
@@ -22,9 +22,9 @@
                 Belum ada catatan dari keuangan.
             </div>
         @endforelse
-    </div> --}}
+    </div>
 
-    {{--
+  
     @can('createPaymentNote', $memo)
         <form method="POST" action="{{ route('payments.notes.store', $memo) }}" class="mt-4 border-t border-slate-100 pt-3">
             @csrf
