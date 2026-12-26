@@ -2,6 +2,7 @@
     use App\Enums\ApprovalStatus;
     use App\Enums\MemoKind;
     use App\Enums\MemoStatus;
+    use App\Enums\MarketingActivityType;
     use App\Support\Format;
     use App\Support\Terbilang;
 
@@ -58,6 +59,9 @@
     };
     $isPameran = $memo->memo_kind === 'pameran';
     $pameran = $memo->pameran_details ?? [];
+    $activityType = MarketingActivityType::labelFor(
+        $pameran['activity_type'] ?? MarketingActivityType::PameranMall->value,
+    );
     $latestPaymentSelection = $memo->latestPaymentSelection();
     $requesterStamp = [
         'note' => $memo->submitted_at ? 'Diajukan' : 'Belum diajukan',
@@ -165,6 +169,7 @@
 @if($isPameran)
     <table class="items">
         <tr><th>Item</th><th>Keterangan</th><th>Ketentuan</th></tr>
+        <tr><td>Jenis Aktivitas Marketing</td><td colspan="2">{{ $activityType }}</td></tr>
         <tr><td>Lokasi</td><td colspan="2">{{ $pameran['location'] }}</td></tr>
         <tr>
             <td>Periode</td>

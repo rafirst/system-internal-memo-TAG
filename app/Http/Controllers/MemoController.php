@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\MarketingActivityType;
 use App\Enums\MemoStatus;
 use App\Http\Requests\MemoRequest;
 use App\Models\Division;
@@ -271,7 +272,7 @@ class MemoController extends Controller
         }
 
         return [[
-            'name' => 'Estimasi biaya Pameran (maksimum)',
+            'name' => 'Estimasi biaya '.MarketingActivityType::from($request->validated('pameran.activity_type'))->label().' (maksimum)',
             'qty' => 1,
             'unit_price' => $request->validated('pameran.budget_max'),
         ]];

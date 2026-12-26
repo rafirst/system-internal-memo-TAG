@@ -64,6 +64,7 @@
 @section('content')
 @php
     use App\Enums\ApprovalStatus;
+    use App\Enums\MarketingActivityType;
     use App\Enums\MemoStatus;
     use App\Support\Format;
     use App\Support\Terbilang;
@@ -72,6 +73,9 @@
     $currentApprovals = $memo->approvals->where('round', $memo->round);
     $isPameran = $memo->memo_kind === 'pameran';
     $pameran = $memo->pameran_details ?? [];
+    $activityType = MarketingActivityType::labelFor(
+        $pameran['activity_type'] ?? MarketingActivityType::PameranMall->value,
+    );
     $latestPaymentSelection = $memo->latestPaymentSelection();
     $showRevisedPaymentTable = $paymentPage
         && $memo->status === MemoStatus::Approved
@@ -187,12 +191,12 @@
                 </div>
             </section>
 
-            <section class="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm" aria-label="{{ $isPameran ? 'Detail Pameran' : 'Rincian pengajuan' }}">
+            <section class="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm" aria-label="{{ $isPameran ? 'Detail Aktivitas Marketing' : 'Rincian pengajuan' }}">
                 <div class="flex items-center gap-2 px-3 py-2 sm:px-4">
                     <span class="flex h-6 w-6 items-center justify-center rounded-md bg-rose-50 text-rose-700">
                         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M14 3v5h5M9 13h6M9 17h6"/></svg>
                     </span>
-                    <h2 class="text-xs font-bold text-slate-800">{{ $isPameran ? 'Detail Pameran' : 'Rincian Pengajuan' }}</h2>
+                    <h2 class="text-xs font-bold text-slate-800">{{ $isPameran ? 'Detail Aktivitas Marketing' : 'Rincian Pengajuan' }}</h2>
                 </div>
                 @if($isPameran)
                     <div class="overflow-x-auto px-3 pb-3 sm:px-4">
@@ -201,6 +205,7 @@
                                 <tr><th>Item</th><th>Keterangan</th><th>Ketentuan</th></tr>
                             </thead>
                             <tbody>
+                                <tr><td class="px-3 py-2 font-medium">Jenis Aktivitas Marketing</td><td colspan="2" class="px-3 py-2">{{ $activityType }}</td></tr>
                                 <tr><td class="px-3 py-2 font-medium">Lokasi</td><td colspan="2" class="px-3 py-2">{{ $pameran['location'] }}</td></tr>
                                 <tr>
                                     <td class="px-3 py-2 font-medium">Periode</td>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\MarketingActivityType;
 use App\Enums\MemoKind;
 use App\Enums\MemoStatus;
 use App\Models\Role;
@@ -32,6 +33,10 @@ class MemoRequest extends FormRequest
             $currentUser = $this->user();
             $submitter = $memo?->submitter ?? $currentUser;
             $memoKind = (string) $this->input('memo_kind');
+            $activityType = (string) $this->input(
+                'pameran.activity_type',
+                data_get($memo?->pameran_details, 'activity_type', ''),
+            );
             $selectedMemoKind = MemoKind::tryFrom($memoKind);
             $isExistingMemoKind = $memo && $memo->memo_kind === $memoKind;
 
@@ -58,8 +63,12 @@ class MemoRequest extends FormRequest
                 return;
             }
 
+            if ($memoKind === MemoKind::Pameran->value && ! MarketingActivityType::tryFrom($activityType)) {
+                return;
+            }
+
             $requiredLabels = $submitter instanceof User
-                ? MemoKind::approverLabelsForSubmitter($memoKind, $submitter)
+                ? MemoKind::approverLabelsForSubmitter($memoKind, $submitter, $activityType)
                 : MemoKind::approverLabelsFor($memoKind);
             $approverIds = array_map('intval', (array) $this->input('approver_ids', []));
 
@@ -74,7 +83,6 @@ class MemoRequest extends FormRequest
                 ->where('is_active', true)
                 ->get()
                 ->keyBy('id');
-            $branchScopedLabels = ['ADH', 'ADH CABANG', 'KEPALA CABANG', 'KEPALA BENGKEL', 'KACAB', 'KABENG'];
             $mustMatchBranch = $submitter?->branch_id !== null;
 
             $matchedLabels = [];
@@ -90,7 +98,7 @@ class MemoRequest extends FormRequest
                     if (in_array($label, $requiredLabels, true) && ! in_array($label, $matchedLabels, true)) {
                         if (
                             $mustMatchBranch
-                            && in_array($label, $branchScopedLabels, true)
+                            && MemoKind::isBranchScopedApproverLabel($label)
                             && $user->branch_id !== $submitter->branch_id
                         ) {
                             $validator->errors()->add(
@@ -107,8 +115,11 @@ class MemoRequest extends FormRequest
                 }
             }
 
-            sort($requiredLabels);
-            sort($matchedLabels);
+            if ($memoKind !== MemoKind::Pameran->value) {
+                sort($requiredLabels);
+                sort($matchedLabels);
+            }
+
             if (count($approverIds) !== count($requiredLabels) || $matchedLabels !== $requiredLabels) {
                 $validator->errors()->add(
                     'approver_ids',
@@ -139,6 +150,17 @@ class MemoRequest extends FormRequest
             'string',
             Rule::in($allowedMemoKindValues),
         ];
+        $allowedMarketingActivityTypes = $submitter instanceof User
+            ? MemoKind::availableMarketingActivityTypesForSubmitter($submitter)
+            : MarketingActivityType::cases();
+        $allowedMarketingActivityTypeValues = array_map(
+            fn (MarketingActivityType $activityType): string => $activityType->value,
+            $allowedMarketingActivityTypes,
+        );
+        $currentMarketingActivityType = data_get($memo?->pameran_details, 'activity_type');
+        if ($memo?->memo_kind === MemoKind::Pameran->value && $currentMarketingActivityType) {
+            $allowedMarketingActivityTypeValues[] = $currentMarketingActivityType;
+        }
 
         return [
             'memo_kind' => $memoKindRules,
@@ -154,6 +176,12 @@ class MemoRequest extends FormRequest
             'items.*.qty' => ['nullable', 'integer', 'min:1'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'pameran' => ['exclude_unless:memo_kind,pameran', 'required', 'array'],
+            'pameran.activity_type' => [
+                'exclude_unless:memo_kind,pameran',
+                'required',
+                'string',
+                Rule::in($allowedMarketingActivityTypeValues),
+            ],
             'pameran.location' => ['exclude_unless:memo_kind,pameran', 'required', 'string', 'max:255'],
             'pameran.event_date' => ['exclude_unless:memo_kind,pameran', 'required', 'date'],
             'pameran.duration' => ['exclude_unless:memo_kind,pameran', 'required', 'string', 'max:100'],
@@ -173,7 +201,7 @@ class MemoRequest extends FormRequest
             'pameran.spk_target' => ['exclude_unless:memo_kind,pameran', 'required', 'integer', 'min:0', 'max:999999'],
             'pameran.note' => ['exclude_unless:memo_kind,pameran', 'nullable', 'string', 'max:2000'],
             'attachments' => ['nullable', 'array', 'max:10'],
-            'attachments.*' => ['file', 'mimes:pdf,jpg,jpeg,png,doc,docx,xls,xlsx', 'max:5120'],
+            'attachments.*' => ['file', 'mimes:jpg,jpeg', 'max:5120'],
             'approver_ids' => [
                 Rule::requiredIf(fn (): bool => $this->input('action') === 'submit'
                     || ($memo && $memo->status === MemoStatus::Pending)),

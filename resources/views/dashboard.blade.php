@@ -141,7 +141,7 @@
                         Memo Terbaru
                     </h2>
                     <a href="{{ route('memos.index') }}" class="whitespace-nowrap text-xs font-semibold text-rose-700 hover:text-rose-900">
-                        Lihat Semua Memo <span aria-hidden="true">→</span>
+                        Semua <span aria-hidden="true">→</span>
                     </a>
                 </div>
                 <div class="overflow-x-auto">

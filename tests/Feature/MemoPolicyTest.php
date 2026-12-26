@@ -57,6 +57,7 @@ class MemoPolicyTest extends TestCase
             'subject' => 'Perlengkapan divisi',
             'opening_paragraph' => 'Dengan Hormat,',
             'pameran' => [
+                'activity_type' => 'pameran_mall',
                 'location' => 'Palembang',
                 'event_date' => '2026-11-20',
                 'duration' => '1 Hari',

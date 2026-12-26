@@ -92,6 +92,77 @@ class MemoApproverPreviewTest extends TestCase
             ->assertSee('Approver Cabang');
     }
 
+    public function test_administrator_can_select_activity_marketing(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $administrator = User::where('username', 'admin')->firstOrFail();
+
+        $this->actingAs($administrator)
+            ->get(route('memos.create'))
+            ->assertOk()
+            ->assertSee('<option value="pameran">Activity Marketing</option>', false)
+            ->assertSee('name="pameran[activity_type]"', false);
+    }
+
+    public function test_marcomm_staff_and_supervisor_can_select_the_three_common_memo_categories(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $categories = [
+            MemoKind::Pengajuan->value => 'Operasional Administrasi',
+            MemoKind::Pameran->value => 'Activity Marketing',
+            MemoKind::OperationalSales->value => 'Operational - Sales',
+            MemoKind::OperationalAfterSales->value => 'Operational - After Sales',
+        ];
+
+        foreach (['yogi', 'staff.marcomm'] as $username) {
+            $submitter = User::where('username', $username)->firstOrFail();
+            $response = $this->actingAs($submitter)
+                ->get(route('memos.create'))
+                ->assertOk();
+
+            foreach ($categories as $value => $label) {
+                $response->assertSee('<option value="'.$value.'">'.$label.'</option>', false);
+            }
+            $response
+                ->assertSee('name="pameran[activity_type]"', false)
+                ->assertSee('<option value="pameran_mall">Pameran Mall</option>', false)
+                ->assertSee('<option value="pameran_outdoor">Pameran Outdoor</option>', false)
+                ->assertSee('<option value="movex">Movex</option>', false);
+        }
+    }
+
+    public function test_head_office_marcomm_user_does_not_get_movex_as_an_activity_option(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $submitter = User::where('username', 'yogi')->firstOrFail();
+        $submitter->update([
+            'branch_id' => Branch::where('name', 'Head Office')->value('id'),
+            'office_type' => 'head_office',
+        ]);
+
+        $this->actingAs($submitter)
+            ->get(route('memos.create'))
+            ->assertOk()
+            ->assertSee('<option value="pameran_mall">Pameran Mall</option>', false)
+            ->assertSee('<option value="pameran_outdoor">Pameran Outdoor</option>', false)
+            ->assertDontSee('<option value="movex">Movex</option>', false);
+    }
+
     public function test_head_office_submitter_can_submit_without_a_branch_adh_approver(): void
     {
         Role::firstOrCreate(['slug' => 'direksi'], [
@@ -338,5 +409,64 @@ class MemoApproverPreviewTest extends TestCase
                 'action' => 'submit',
             ])
             ->assertSessionHasErrors('approver_ids');
+    }
+
+    public function test_submit_rejects_a_draft_with_a_branch_approver_from_another_branch(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $branch = Branch::where('name', 'Palembang')->firstOrFail();
+        $otherBranch = Branch::where('name', 'Polygon')->firstOrFail();
+        $headOffice = Branch::where('name', 'Head Office')->firstOrFail();
+        $submitter = User::where('username', 'admin')->firstOrFail();
+        $submitter->update([
+            'branch_id' => $branch->id,
+            'division_id' => Division::where('code', 'MD')->value('id'),
+            'office_type' => 'branch',
+        ]);
+
+        $createApprover = function (string $name, string $username, string $roleSlug, int $branchId, string $officeType, string $jabatan): User {
+            return User::create([
+                'name' => $name,
+                'username' => $username,
+                'email' => $username.'@example.test',
+                'password' => 'password',
+                'role_id' => Role::where('slug', $roleSlug)->firstOrFail()->id,
+                'branch_id' => $branchId,
+                'office_type' => $officeType,
+                'jabatan' => $jabatan,
+                'is_active' => true,
+            ]);
+        };
+        $wrongBranchAdh = $createApprover('ADH Cabang Lain', 'adh.lain', 'adh', $otherBranch->id, 'branch', 'ADH CABANG');
+        $headOfficeAdh = $createApprover('ADH Head Office', 'adh.ho', 'adh', $headOffice->id, 'head_office', 'ADH HO');
+        $finance = $createApprover('Finance Head Office', 'finance.ho', 'finance', $headOffice->id, 'head_office', 'Finance');
+
+        $this->actingAs($submitter)
+            ->post(route('memos.store'), [
+                'memo_kind' => MemoKind::Pengajuan->value,
+                'subject' => 'Draft dengan approver cabang lain',
+                'opening_paragraph' => 'Pengujian validasi cabang.',
+                'items' => [
+                    ['name' => 'Perlengkapan', 'qty' => 1, 'unit_price' => 100000],
+                ],
+                'approver_ids' => [$wrongBranchAdh->id, $headOfficeAdh->id, $finance->id],
+                'action' => 'draft',
+            ])
+            ->assertRedirect();
+
+        $memo = Memo::where('subject', 'Draft dengan approver cabang lain')->firstOrFail();
+        $this->assertSame('draft', $memo->status->value);
+
+        $this->post(route('memos.submit', $memo))
+            ->assertRedirect(route('memos.show', $memo))
+            ->assertSessionHas('error', 'Approver cabang harus berasal dari cabang akun Anda.');
+
+        $this->assertSame('draft', $memo->fresh()->status->value);
+        $this->assertSame(0, $memo->approvals()->count());
     }
 }

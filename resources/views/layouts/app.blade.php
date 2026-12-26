@@ -150,6 +150,18 @@
         </div>
 
         <div class="flex items-center gap-3 sm:gap-5">
+            <a href="{{ route('guide.memo') }}"
+               target="_blank"
+               rel="noopener"
+               class="flex h-9 w-9 items-center justify-center rounded-full text-white/95 transition hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/70"
+               aria-label="Panduan pengajuan Internal Memo"
+               title="Panduan pengajuan Internal Memo">
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.7 9a2.4 2.4 0 1 1 3.5 2.1c-.8.45-1.2.95-1.2 1.9M12 16.8h.01"/>
+                </svg>
+            </a>
+
             <a href="{{ route('notifications.index') }}" class="relative rounded-full p-2 text-white/95 transition hover:bg-white/10" aria-label="Notifikasi">
                 <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>

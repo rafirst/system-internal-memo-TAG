@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\MarketingActivityType;
 use App\Enums\MemoKind;
 use App\Models\Branch;
 use App\Models\Division;
@@ -40,12 +41,75 @@ class MemoKindsTest extends TestCase
             MemoKind::Pembatalan->approverLabels(),
         );
         $this->assertSame(
-            ['KEPALA CABANG'],
+            ['ADH HO', 'FINANCE HO', 'DIREKTUR'],
             MemoKind::Pameran->approverLabels(),
         );
         $this->assertSame(
             ['ADH CABANG', 'KACAB', 'CONCIERGE', 'SPV MARCOMM', 'FINANCE', 'DIREKTUR'],
             MemoKind::CR->approverLabels(),
+        );
+    }
+
+    public function test_memo_kind_display_labels_are_updated(): void
+    {
+        $this->assertSame('Operasional Administrasi', MemoKind::Pengajuan->label());
+        $this->assertSame('Activity Marketing', MemoKind::Pameran->label());
+    }
+
+    public function test_marketing_activity_types_use_office_specific_approval_flows(): void
+    {
+        $branchSubmitter = new User([
+            'branch_id' => 1,
+            'office_type' => 'branch',
+        ]);
+        $branchSubmitter->setRelation('role', new Role(['slug' => 'staff']));
+
+        $headOfficeSubmitter = new User([
+            'branch_id' => 2,
+            'office_type' => 'head_office',
+        ]);
+        $headOfficeSubmitter->setRelation('role', new Role(['slug' => 'spv']));
+        $headOfficeSubmitter->setRelation('division', new Division(['code' => 'MD', 'name' => 'Marcomm']));
+
+        $this->assertSame(
+            ['ADH HO', 'FINANCE HO', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(
+                MemoKind::Pameran->value,
+                $branchSubmitter,
+                MarketingActivityType::PameranMall->value,
+            ),
+        );
+        $this->assertSame(
+            ['ADH CABANG', 'KACAB', 'SPV MARCOMM', 'ADH HO', 'FINANCE HO', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(
+                MemoKind::Pameran->value,
+                $branchSubmitter,
+                MarketingActivityType::PameranOutdoor->value,
+            ),
+        );
+        $this->assertSame(
+            ['ADH CABANG', 'KACAB', 'SPV MARCOMM'],
+            MemoKind::approverLabelsForSubmitter(
+                MemoKind::Pameran->value,
+                $branchSubmitter,
+                MarketingActivityType::Movex->value,
+            ),
+        );
+        $this->assertSame(
+            ['ADH HO', 'FINANCE HO', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(
+                MemoKind::Pameran->value,
+                $headOfficeSubmitter,
+                MarketingActivityType::PameranOutdoor->value,
+            ),
+        );
+        $this->assertSame(
+            [MarketingActivityType::PameranMall, MarketingActivityType::PameranOutdoor, MarketingActivityType::Movex],
+            MemoKind::availableMarketingActivityTypesForSubmitter($branchSubmitter),
+        );
+        $this->assertSame(
+            [MarketingActivityType::PameranMall, MarketingActivityType::PameranOutdoor],
+            MemoKind::availableMarketingActivityTypesForSubmitter($headOfficeSubmitter),
         );
     }
 
@@ -75,6 +139,8 @@ class MemoKindsTest extends TestCase
         $this->assertContains(MemoKind::OperationalAfterSales, MemoKind::availableForSubmitter($administrator));
         $this->assertContains(MemoKind::GASales, MemoKind::availableForSubmitter($administrator));
         $this->assertContains(MemoKind::GAAfterSales, MemoKind::availableForSubmitter($administrator));
+        $this->assertContains(MemoKind::Pameran, MemoKind::availableForSubmitter($administrator));
+        $this->assertNotContains(MemoKind::Pameran, MemoKind::availableForSubmitter($stockUser));
         $this->assertNotContains(MemoKind::Pembatalan, MemoKind::availableForSubmitter($administrator));
         $this->assertNotContains(MemoKind::HO, MemoKind::availableForSubmitter($branchUser));
         $this->assertContains(MemoKind::GASales, MemoKind::availableForSubmitter($gaUser));
@@ -105,7 +171,12 @@ class MemoKindsTest extends TestCase
         ];
         $this->assertSame($generalCategories, MemoKind::availableForSubmitter($crUser));
         $this->assertSame($generalCategories, MemoKind::availableForSubmitter($conciergeUser));
-        $this->assertSame([MemoKind::Pameran], MemoKind::availableForSubmitter($marcommUser));
+        $this->assertSame([
+            MemoKind::Pengajuan,
+            MemoKind::Pameran,
+            MemoKind::OperationalSales,
+            MemoKind::OperationalAfterSales,
+        ], MemoKind::availableForSubmitter($marcommUser));
     }
 
     public function test_cr_and_concierge_roles_are_matched_without_case_sensitivity(): void
@@ -451,7 +522,7 @@ class MemoKindsTest extends TestCase
         $this->actingAs($administrator)
             ->get(route('memos.create'))
             ->assertOk()
-            ->assertSee('<option value="pengajuan perlengkapan kantor">Pengajuan Perlengkapan Kantor</option>', false)
+            ->assertSee('<option value="pengajuan perlengkapan kantor">Operasional Administrasi</option>', false)
             ->assertSee('value="operational_sales"', false)
             ->assertSeeText('Operational - Sales')
             ->assertSee('value="operational_after_sales"', false)
@@ -555,7 +626,7 @@ class MemoKindsTest extends TestCase
             ->assertSee('value="operational_after_sales"', false);
     }
 
-    public function test_pengajuan_perlengkapan_kantor_can_be_selected_for_a_new_memo(): void
+    public function test_operasional_administrasi_can_be_selected_for_a_new_memo(): void
     {
         Role::firstOrCreate(['slug' => 'direksi'], [
             'name' => 'Direksi',
@@ -574,12 +645,12 @@ class MemoKindsTest extends TestCase
         $this->actingAs($administrator)
             ->get(route('memos.create'))
             ->assertOk()
-            ->assertSee('<option value="pengajuan perlengkapan kantor">Pengajuan Perlengkapan Kantor</option>', false);
+            ->assertSee('<option value="pengajuan perlengkapan kantor">Operasional Administrasi</option>', false);
 
         $this->actingAs($administrator)
             ->post(route('memos.store'), [
                 'memo_kind' => 'pengajuan perlengkapan kantor',
-                'subject' => 'Memo pengajuan perlengkapan kantor baru',
+                'subject' => 'Memo operasional administrasi baru',
                 'opening_paragraph' => 'Draft memo.',
                 'items' => [
                     ['name' => 'Barang', 'qty' => 1, 'unit_price' => 100000],
@@ -589,7 +660,7 @@ class MemoKindsTest extends TestCase
             ->assertRedirect();
 
         $this->assertDatabaseHas('memos', [
-            'subject' => 'Memo pengajuan perlengkapan kantor baru',
+            'subject' => 'Memo operasional administrasi baru',
             'memo_kind' => 'pengajuan perlengkapan kantor',
         ]);
     }

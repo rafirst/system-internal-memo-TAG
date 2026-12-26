@@ -109,8 +109,10 @@
     if ($currentMemoKindOption && ! in_array($currentMemoKindOption, $memoKindOptions, true)) {
         $memoKindOptions[] = $currentMemoKindOption;
     }
+    $activityTypeOptions = \App\Enums\MemoKind::availableMarketingActivityTypesForSubmitter($submitter);
     $oldPameran = old('pameran');
     $initialPameran = array_replace([
+        'activity_type' => '',
         'location' => '',
         'event_date' => '',
         'duration' => '',
@@ -130,6 +132,13 @@
         'spk_target' => '',
         'note' => '',
     ], is_array($oldPameran) ? $oldPameran : ($memo?->pameran_details ?? []));
+    if ($memo?->memo_kind === \App\Enums\MemoKind::Pameran->value && $initialPameran['activity_type'] === '') {
+        $initialPameran['activity_type'] = \App\Enums\MarketingActivityType::PameranMall->value;
+    }
+    $currentActivityTypeOption = \App\Enums\MarketingActivityType::tryFrom($initialPameran['activity_type']);
+    if ($currentActivityTypeOption && ! in_array($currentActivityTypeOption, $activityTypeOptions, true)) {
+        $activityTypeOptions[] = $currentActivityTypeOption;
+    }
     $initialItems = old('items', $memo
         ? $memo->items->map(fn ($i) => ['name' => $i->name, 'description' => $i->description, 'qty' => $i->qty, 'unit_price' => (float) $i->unit_price])->all()
         : [['name' => '', 'description' => '', 'qty' => '', 'unit_price' => '']]);
@@ -159,7 +168,25 @@
         ->values()
         ->all();
     $initialMemoKind = old('memo_kind', $memo?->memo_kind ?? '');
-    $initialApproverRequirements = \App\Enums\MemoKind::approverLabelsForSubmitter($initialMemoKind, $submitter);
+    $initialApproverRequirements = \App\Enums\MemoKind::approverLabelsForSubmitter(
+        $initialMemoKind,
+        $submitter,
+        $initialPameran['activity_type'],
+    );
+    $memoKindApproverRequirements = collect($memoKindOptions)
+        ->mapWithKeys(fn ($kind) => [
+            $kind->value => \App\Enums\MemoKind::approverLabelsForSubmitter($kind->value, $submitter),
+        ])
+        ->all();
+    $activityTypeApproverRequirements = collect($activityTypeOptions)
+        ->mapWithKeys(fn ($activityType) => [
+            $activityType->value => \App\Enums\MemoKind::approverLabelsForSubmitter(
+                \App\Enums\MemoKind::Pameran->value,
+                $submitter,
+                $activityType->value,
+            ),
+        ])
+        ->all();
     $lastDenied = $isRevision ? $memo->approvals->where('status', \App\Enums\ApprovalStatus::Denied)->sortByDesc('round')->first() : null;
     $divisionName = $memo?->division?->name ?? auth()->user()->division?->name ?? '';
     $branchCity = $memo?->branch?->city ?? auth()->user()->branch?->city ?? '';
@@ -177,6 +204,8 @@
         approverRows: {{ \Illuminate\Support\Js::from($initialApproverRows) }},
         approverBranchId: {{ \Illuminate\Support\Js::from($approverBranchId) }},
         approverRequirements: {{ \Illuminate\Support\Js::from($initialApproverRequirements) }},
+        memoKindApproverRequirements: {{ \Illuminate\Support\Js::from($memoKindApproverRequirements) }},
+        activityTypeApproverRequirements: {{ \Illuminate\Support\Js::from($activityTypeApproverRequirements) }},
         memoKind: {{ \Illuminate\Support\Js::from($initialMemoKind) }},
         pengajuanMemoKind: {{ \Illuminate\Support\Js::from(\App\Enums\MemoKind::Pengajuan->value) }},
         pameran: {{ \Illuminate\Support\Js::from($initialPameran) }},
@@ -199,8 +228,9 @@
             this.applyCategoryApprovers()
         },
         applyCategoryApprovers() {
-            const requirements = {{ \Illuminate\Support\Js::from(collect($memoKindOptions)->mapWithKeys(fn ($kind) => [$kind->value => \App\Enums\MemoKind::approverLabelsForSubmitter($kind->value, $submitter)])->all()) }}
-            this.approverRequirements = requirements[this.memoKind] || []
+            this.approverRequirements = this.memoKind === 'pameran'
+                ? (this.activityTypeApproverRequirements[this.pameran.activity_type] || [])
+                : (this.memoKindApproverRequirements[this.memoKind] || [])
             const existingIds = this.approverRows.map(row => row.id).filter(Boolean)
             this.approverRows = this.approverRequirements.map(label => {
                 const matches = this.approversForRequirement(label)
@@ -381,13 +411,25 @@
                         @error('memo_kind')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                     </div>
 
-                    <div class="grid gap-3">
-                        <div>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <div :class="memoKind === 'pameran' ? '' : 'sm:col-span-2'">
                             <label for="subject" class="memo-composer-label">Hal <span class="text-red-600">*</span></label>
                             <input id="subject" type="text" name="subject" required maxlength="255"
                                    x-model="subject" value="{{ old('subject', $memo?->subject) }}"
-                                   class="memo-composer-input" :placeholder="memoKind === 'pameran' ? 'Contoh: Pengajuan Public Display di Vamos Padel' : 'Contoh: Pengajuan Peralatan Kerja'">
+                                   class="memo-composer-input" :placeholder="memoKind === 'pameran' ? 'Contoh: Kegiatan marketing di Vamos Padel' : 'Contoh: Pengajuan Peralatan Kerja'">
                             @error('subject')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
+                        </div>
+                        <div x-cloak x-show="memoKind === 'pameran'">
+                            <label for="pameran_activity_type" class="memo-composer-label">Jenis Aktivitas Marketing <span class="text-red-600">*</span></label>
+                            <select id="pameran_activity_type" name="pameran[activity_type]" x-model="pameran.activity_type"
+                                    @change="$nextTick(() => applyCategoryApprovers())"
+                                    :disabled="memoKind !== 'pameran'" required class="memo-composer-input">
+                                <option value="" disabled>Pilih jenis aktivitas</option>
+                                @foreach ($activityTypeOptions as $activityTypeOption)
+                                    <option value="{{ $activityTypeOption->value }}">{{ $activityTypeOption->label() }}</option>
+                                @endforeach
+                            </select>
+                            @error('pameran.activity_type')<p class="mt-1 text-xs text-red-600">{{ $message }}</p>@enderror
                         </div>
                     </div>
 
@@ -406,8 +448,8 @@
                 <section class="memo-composer-section shadow-sm">
                     <div x-show="memoKind === 'pameran'" class="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
                         <div class="mb-3">
-                            <h2 class="text-sm font-bold text-slate-800">Informasi Pameran</h2>
-                            <p class="text-[11px] text-slate-500">Lengkapi rencana kegiatan sesuai format Public Display.</p>
+                            <h2 class="text-sm font-bold text-slate-800">Informasi Aktivitas Marketing</h2>
+                            <p class="text-[11px] text-slate-500">Lengkapi rencana kegiatan sesuai jenis aktivitas marketing.</p>
                         </div>
                         <div class="grid gap-3 sm:grid-cols-2">
                             <div>
@@ -687,7 +729,7 @@
                         </span>
                         <div>
                             <h2 class="text-sm font-bold text-slate-800">Berkas Pengajuan</h2>
-                            <p class="text-[11px] text-slate-500">PDF/JPG/PNG/Office, maksimal 5 MB per file.</p>
+                            <p class="text-[11px] text-slate-500">JPG/JPEG, maksimal 5 MB per file.</p>
                         </div>
                     </div>
                     <label for="attachments" class="relative block cursor-pointer rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center transition hover:border-red-300 hover:bg-red-50/40">
@@ -697,7 +739,7 @@
                         <span class="mb-1 block text-sm font-semibold text-slate-700" x-text="attachmentNames.length ? 'File siap diunggah' : 'Pilih file untuk diunggah'"></span>
                         <span class="block text-[11px] text-slate-500" x-text="attachmentNames.length ? attachmentNames.join(', ') : 'Bisa memilih beberapa file sekaligus.'"></span>
                         <input id="attachments" type="file" name="attachments[]" multiple
-                               accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"
+                               accept=".jpg,.jpeg,image/jpeg"
                                @change="attachmentNames = Array.from($event.target.files).map(file => file.name)"
                                class="absolute inset-0 h-full w-full cursor-pointer opacity-0">
                     </label>

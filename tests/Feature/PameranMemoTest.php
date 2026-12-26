@@ -15,7 +15,7 @@ class PameranMemoTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_administrator_can_submit_a_pameran_memo_with_the_maximum_budget_for_approval(): void
+    public function test_marcomm_supervisor_can_submit_a_pameran_memo_with_the_required_approvers(): void
     {
         Role::firstOrCreate(['slug' => 'direksi'], [
             'name' => 'Direksi',
@@ -23,30 +23,21 @@ class PameranMemoTest extends TestCase
         ]);
         $this->seed();
 
-        $administrator = User::where('username', 'admin')->firstOrFail();
+        $submitter = User::where('username', 'yogi')->firstOrFail();
         $division = Division::where('code', 'MD')->firstOrFail();
-        $administrator->update(['division_id' => $division->id]);
+        $submitter->update(['division_id' => $division->id]);
         $branch = Branch::where('name', 'Palembang')->firstOrFail();
-        $approverRole = Role::firstOrCreate(['slug' => 'kepala_cabang'], [
-            'name' => 'Kepala Cabang',
-            'label' => 'Kepala Cabang',
-        ]);
-        $approver = User::create([
-            'name' => 'Kepala Cabang',
-            'username' => 'kacab.pameran',
-            'email' => 'kacab.pameran@example.test',
-            'password' => 'password',
-            'role_id' => $approverRole->id,
-            'branch_id' => $branch->id,
-            'office_type' => 'branch',
-            'jabatan' => 'Kepala Cabang',
-            'is_active' => true,
-        ]);
+        $headOffice = Branch::where('name', 'Head Office')->firstOrFail();
+        $adhHo = $this->createApprover('adh.ho.pameran', 'ADH Head Office', 'adh', $headOffice, 'ADH HO');
+        $finance = $this->createApprover('finance.pameran', 'Finance Pameran', 'finance', $headOffice, 'Finance');
+        $director = $this->createApprover('direktur.pameran', 'Direktur Pameran', 'direksi', $headOffice, 'Direktur');
 
-        $this->actingAs($administrator)
+        $this->actingAs($submitter)
             ->get(route('memos.create'))
             ->assertOk()
             ->assertSee('name="memo_kind"', false)
+            ->assertSee('<option value="pameran">Activity Marketing</option>', false)
+            ->assertSee('name="pameran[activity_type]"', false)
             ->assertSee('name="pameran[location]"', false)
             ->assertSee('items[', false);
 
@@ -58,7 +49,7 @@ class PameranMemoTest extends TestCase
             'opening_paragraph' => 'Pengajuan Public Display di Vamos Padel.',
             'memo_date' => '2026-01-30',
             'pameran' => $this->pameranDetails(),
-            'approver_ids' => [$approver->id],
+            'approver_ids' => [$adhHo->id, $finance->id, $director->id],
             'action' => 'submit',
         ]);
 
@@ -66,17 +57,23 @@ class PameranMemoTest extends TestCase
 
         $response->assertRedirect(route('memos.show', $memo));
         $this->assertSame('pameran', $memo->memo_kind);
+        $this->assertSame('pameran_mall', $memo->pameran_details['activity_type']);
         $this->assertSame('Vamos Padel Palembang', $memo->pameran_details['location']);
         $this->assertSame(500000.0, (float) $memo->total_amount);
+        $this->assertSame(
+            [$adhHo->id, $finance->id, $director->id],
+            $memo->approvals()->pluck('assigned_approver_id')->map(fn ($id) => (int) $id)->all(),
+        );
         $this->assertDatabaseHas('memo_items', [
             'memo_id' => $memo->id,
-            'name' => 'Estimasi biaya Pameran (maksimum)',
+            'name' => 'Estimasi biaya Pameran Mall (maksimum)',
             'unit_price' => 500000,
         ]);
 
         $this->get(route('memos.show', $memo))
             ->assertOk()
-            ->assertSeeText('Detail Pameran')
+            ->assertSeeText('Detail Aktivitas Marketing')
+            ->assertSeeText('Pameran Mall')
             ->assertSeeText('Vamos Padel Palembang')
             ->assertSeeText('Rp 350.000,-')
             ->assertSeeText('Rp 500.000,-');
@@ -111,6 +108,132 @@ class PameranMemoTest extends TestCase
         $draftPdfUrl = URL::signedRoute('memos.public-pdf', ['memo' => $memo]);
 
         $this->get($draftPdfUrl)->assertNotFound();
+    }
+
+    public function test_branch_movex_uses_only_branch_approvals_and_skips_submitter_as_spv(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $submitter = User::where('username', 'yogi')->firstOrFail();
+        $branch = Branch::where('name', 'Palembang')->firstOrFail();
+        $submitter->update([
+            'division_id' => Division::where('code', 'MD')->value('id'),
+            'branch_id' => $branch->id,
+            'office_type' => 'branch',
+        ]);
+
+        $adhBranch = $this->createApprover(
+            'adh.cabang.movex',
+            'ADH Cabang Movex',
+            'adh',
+            $branch,
+            'ADH Cabang',
+            'branch',
+        );
+        $kacab = $this->createApprover(
+            'kacab.movex',
+            'Kepala Cabang Movex',
+            'kepala_cabang',
+            $branch,
+            'Kepala Cabang',
+            'branch',
+        );
+
+        $payload = [
+            'division_id' => Division::where('code', 'MD')->value('id'),
+            'branch_id' => $branch->id,
+            'memo_kind' => 'pameran',
+            'subject' => 'Pengajuan Movex Palembang',
+            'opening_paragraph' => 'Pengajuan kegiatan Movex.',
+            'memo_date' => '2026-01-30',
+            'pameran' => [...$this->pameranDetails(), 'activity_type' => 'movex'],
+            'approver_ids' => [$adhBranch->id, $kacab->id],
+            'action' => 'submit',
+        ];
+
+        $this->actingAs($submitter)
+            ->post(route('memos.store'), [
+                ...$payload,
+                'subject' => 'Movex dengan urutan approver salah',
+                'approver_ids' => array_reverse($payload['approver_ids']),
+            ])
+            ->assertSessionHasErrors('approver_ids');
+
+        $this->actingAs($submitter)
+            ->post(route('memos.store'), $payload)
+            ->assertRedirect();
+
+        $memo = Memo::where('subject', 'Pengajuan Movex Palembang')->firstOrFail();
+        $this->assertSame('movex', $memo->pameran_details['activity_type']);
+        $this->assertSame(
+            [$adhBranch->id, $kacab->id],
+            $memo->approvals()->pluck('assigned_approver_id')->map(fn ($id) => (int) $id)->all(),
+        );
+        $this->assertDatabaseHas('memo_items', [
+            'memo_id' => $memo->id,
+            'name' => 'Estimasi biaya Movex (maksimum)',
+            'unit_price' => 500000,
+        ]);
+    }
+
+    public function test_head_office_submitter_cannot_submit_movex(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $submitter = User::where('username', 'yogi')->firstOrFail();
+        $submitter->update([
+            'branch_id' => Branch::where('name', 'Head Office')->value('id'),
+            'office_type' => 'head_office',
+        ]);
+        $pameran = $this->pameranDetails();
+        $pameran['activity_type'] = 'movex';
+
+        $this->actingAs($submitter)
+            ->post(route('memos.store'), [
+                'memo_kind' => 'pameran',
+                'subject' => 'Movex HO tidak tersedia',
+                'opening_paragraph' => 'Pengajuan kegiatan Movex.',
+                'memo_date' => '2026-01-30',
+                'pameran' => $pameran,
+                'action' => 'draft',
+            ])
+            ->assertSessionHasErrors('pameran.activity_type');
+
+        $this->assertDatabaseMissing('memos', ['subject' => 'Movex HO tidak tersedia']);
+    }
+
+    public function test_activity_marketing_type_is_required(): void
+    {
+        Role::firstOrCreate(['slug' => 'direksi'], [
+            'name' => 'Direksi',
+            'label' => 'Direksi',
+        ]);
+        $this->seed();
+
+        $submitter = User::where('username', 'yogi')->firstOrFail();
+        $pameran = $this->pameranDetails();
+        unset($pameran['activity_type']);
+
+        $this->actingAs($submitter)
+            ->post(route('memos.store'), [
+                'memo_kind' => 'pameran',
+                'subject' => 'Memo tanpa jenis aktivitas',
+                'opening_paragraph' => 'Pengajuan kegiatan marketing.',
+                'memo_date' => '2026-01-30',
+                'pameran' => $pameran,
+                'action' => 'draft',
+            ])
+            ->assertSessionHasErrors('pameran.activity_type');
+
+        $this->assertDatabaseMissing('memos', ['subject' => 'Memo tanpa jenis aktivitas']);
     }
 
     public function test_pameran_memo_rejects_a_budget_range_where_the_maximum_is_less_than_the_minimum(): void
@@ -150,6 +273,7 @@ class PameranMemoTest extends TestCase
     private function pameranDetails(): array
     {
         return [
+            'activity_type' => 'pameran_mall',
             'location' => 'Vamos Padel Palembang',
             'event_date' => '2026-02-01',
             'duration' => '1 Hari',
@@ -169,5 +293,26 @@ class PameranMemoTest extends TestCase
             'spk_target' => 3,
             'note' => 'Team Sales wajib mengikuti SOP Guidance Public Display',
         ];
+    }
+
+    private function createApprover(
+        string $username,
+        string $name,
+        string $roleSlug,
+        Branch $branch,
+        string $jabatan,
+        string $officeType = 'head_office',
+    ): User {
+        return User::create([
+            'name' => $name,
+            'username' => $username,
+            'email' => "{$username}@example.test",
+            'password' => 'password',
+            'role_id' => Role::where('slug', $roleSlug)->value('id'),
+            'branch_id' => $branch->id,
+            'office_type' => $officeType,
+            'jabatan' => $jabatan,
+            'is_active' => true,
+        ]);
     }
 }

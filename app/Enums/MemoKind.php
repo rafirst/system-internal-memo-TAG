@@ -19,8 +19,8 @@ enum MemoKind: string
     public function label(): string
     {
         return match ($this) {
-            self::Pengajuan => 'Pengajuan Perlengkapan Kantor',
-            self::Pameran => 'Pameran',
+            self::Pengajuan => 'Operasional Administrasi',
+            self::Pameran => 'Activity Marketing',
             self::OperationalSales => 'Operational - Sales',
             self::OperationalAfterSales => 'Operational - After Sales',
             self::GASales => 'GA - Sales',
@@ -49,7 +49,7 @@ enum MemoKind: string
             self::GAAfterSales => ['ADH CABANG', 'KABENG', 'KACAB', 'HRD HO', 'FINANCE', 'DIREKTUR'],
             self::Pembatalan => ['STOCK HO', 'ADH', 'FINANCE'],
             self::HO => ['ADH', 'FINANCE', 'DIREKTUR', 'MARKOM'],
-            self::Pameran => ['KEPALA CABANG'],
+            self::Pameran => MarketingActivityType::PameranMall->approverLabels(),
             self::CR => ['ADH CABANG', 'KACAB', 'CONCIERGE', 'SPV MARCOMM', 'FINANCE', 'DIREKTUR'],
         };
     }
@@ -65,8 +65,33 @@ enum MemoKind: string
     /**
      * @return array<int, string>
      */
-    public static function approverLabelsForSubmitter(string $value, User $submitter): array
-    {
+    public static function approverLabelsForSubmitter(
+        string $value,
+        User $submitter,
+        ?string $activityType = null,
+    ): array {
+        if ($value === self::Pameran->value) {
+            $marketingActivityType = MarketingActivityType::tryFrom(
+                $activityType ?? MarketingActivityType::PameranMall->value,
+            );
+            if (
+                ! $marketingActivityType
+                || ! in_array($marketingActivityType, self::availableMarketingActivityTypesForSubmitter($submitter), true)
+            ) {
+                return [];
+            }
+
+            $labels = $marketingActivityType->approverLabels();
+            if (self::isHeadOfficeUser($submitter)) {
+                $labels = array_values(array_diff($labels, ['ADH CABANG', 'KACAB']));
+            }
+            if (in_array('SPV MARCOMM', self::approverLabelsForUser($submitter), true)) {
+                $labels = array_values(array_diff($labels, ['SPV MARCOMM']));
+            }
+
+            return $labels;
+        }
+
         $labels = self::approverLabelsFor($value);
         if (! self::isHeadOfficeUser($submitter)) {
             return $labels;
@@ -88,16 +113,29 @@ enum MemoKind: string
         };
     }
 
+    public static function isBranchScopedApproverLabel(string $label): bool
+    {
+        return in_array($label, [
+            'ADH',
+            'ADH CABANG',
+            'KEPALA CABANG',
+            'KEPALA BENGKEL',
+            'KACAB',
+            'KABENG',
+        ], true);
+    }
+
     public function canBeSubmittedBy(User $user): bool
     {
         return match ($this) {
             self::Pengajuan, self::OperationalSales, self::OperationalAfterSales => self::isAdminSubmitter($user)
                 || $user->hasRole('stock_ho')
-                || self::isCrOrConciergeUser($user),
+                || self::isCrOrConciergeUser($user)
+                || self::isMarcommUser($user),
             self::GASales, self::GAAfterSales => self::isAdminSubmitter($user) || $user->hasRole('ga', 'hrd'),
             self::Pembatalan => $user->hasRole('stock_ho'),
             self::HO => self::isHeadOfficeUser($user),
-            self::Pameran => self::isMarcommUser($user),
+            self::Pameran => self::isAdministrativeUser($user) || self::isMarcommUser($user),
             self::CR => self::isCrOrConciergeUser($user),
         };
     }
@@ -110,6 +148,18 @@ enum MemoKind: string
         return array_values(array_filter(self::cases(), fn (self $memoKind): bool => $memoKind->canBeSubmittedBy($user)));
     }
 
+    /**
+     * @return array<int, MarketingActivityType>
+     */
+    public static function availableMarketingActivityTypesForSubmitter(User $submitter): array
+    {
+        if (self::isHeadOfficeUser($submitter) || $submitter->branch_id === null) {
+            return [MarketingActivityType::PameranMall, MarketingActivityType::PameranOutdoor];
+        }
+
+        return MarketingActivityType::cases();
+    }
+
     public static function isHeadOfficeUser(User $user): bool
     {
         return $user->office_type === 'head_office'
@@ -118,13 +168,17 @@ enum MemoKind: string
 
     private static function isAdminSubmitter(User $user): bool
     {
+        return self::isAdministrativeUser($user) || $user->hasRole('stock_ho');
+    }
+
+    private static function isAdministrativeUser(User $user): bool
+    {
         return $user->hasRole(
             'administrator',
             'admin',
             'admin_keuangan',
             'admin_finance',
             'admin_kontrak',
-            'stock_ho',
         );
     }
 
@@ -164,8 +218,14 @@ enum MemoKind: string
         if (($roleSlug === 'adh' || str_starts_with($jabatan, 'adh ')) && ! str_contains($jabatan, 'adh cabang') && ! str_contains($jabatan, 'adh ho')) {
             $labels[] = 'ADH';
         }
-        if (in_array($roleSlug, ['finance', 'admin_finance', 'admin_keuangan'], true) || str_contains($jabatan, 'finance') || str_contains($jabatan, 'keuangan')) {
+        $isFinance = in_array($roleSlug, ['finance', 'admin_finance', 'admin_keuangan'], true)
+            || str_contains($jabatan, 'finance')
+            || str_contains($jabatan, 'keuangan');
+        if ($isFinance) {
             $labels[] = 'FINANCE';
+            if (self::isHeadOfficeUser($user)) {
+                $labels[] = 'FINANCE HO';
+            }
         }
         $isKacab = in_array($roleSlug, ['kepala_cabang', 'kacab'], true)
             || str_contains($jabatan, 'kepala cabang')

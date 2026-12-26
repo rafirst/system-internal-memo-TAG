@@ -606,9 +606,17 @@ class ApprovalService
         }
 
         $requiredLabels = $memo->submitter
-            ? MemoKind::approverLabelsForSubmitter((string) $memo->memo_kind, $memo->submitter)
+            ? MemoKind::approverLabelsForSubmitter(
+                (string) $memo->memo_kind,
+                $memo->submitter,
+                data_get($memo->pameran_details, 'activity_type'),
+            )
             : MemoKind::approverLabelsFor((string) $memo->memo_kind);
         if ($requiredLabels === []) {
+            if ($memo->memo_kind === MemoKind::Pameran->value) {
+                throw new DomainException('Jenis Aktivitas Marketing tidak valid untuk pengaju memo ini.');
+            }
+
             return $approvers;
         }
 
@@ -616,13 +624,24 @@ class ApprovalService
         foreach ($approvers as $approver) {
             foreach (MemoKind::approverLabelsForUser($approver) as $label) {
                 if (in_array($label, $requiredLabels, true) && ! in_array($label, $matchedLabels, true)) {
+                    if (
+                        $memo->submitter?->branch_id !== null
+                        && MemoKind::isBranchScopedApproverLabel($label)
+                        && $approver->branch_id !== $memo->submitter->branch_id
+                    ) {
+                        throw new DomainException('Approver cabang harus berasal dari cabang akun Anda.');
+                    }
+
                     $matchedLabels[] = $label;
                     break;
                 }
             }
         }
-        sort($requiredLabels);
-        sort($matchedLabels);
+        if ($memo->memo_kind !== MemoKind::Pameran->value) {
+            sort($requiredLabels);
+            sort($matchedLabels);
+        }
+
         if ($requiredLabels === [] || $matchedLabels !== $requiredLabels || $approvers->count() !== count($requiredLabels)) {
             throw new DomainException('Daftar approver tidak sesuai dengan kategori memo.');
         }
