@@ -32,6 +32,8 @@ class ApprovalService
     /** Ajukan memo (dari Draft) atau ajukan ulang (dari Denied -> ronde baru). */
     public function submit(Memo $memo, User $actor): Memo
     {
+        $this->ensureActiveActor($actor);
+
         $memo = DB::transaction(function () use ($memo, $actor) {
             $memo = Memo::with(['items', 'submitter', 'division'])->lockForUpdate()->findOrFail($memo->id);
 
@@ -135,6 +137,8 @@ class ApprovalService
 
     public function approve(Memo $memo, User $actor, ?string $comment = null): Memo
     {
+        $this->ensureActiveActor($actor);
+
         $memo = DB::transaction(function () use ($memo, $actor, $comment) {
             $memo = Memo::lockForUpdate()->findOrFail($memo->id);
             $approval = $this->pendingApprovalFor($memo, $actor);
@@ -198,6 +202,8 @@ class ApprovalService
 
     public function deny(Memo $memo, User $actor, ?string $comment): Memo
     {
+        $this->ensureActiveActor($actor);
+
         if (blank($comment)) {
             throw new DomainException('Alasan penolakan wajib diisi.');
         }
@@ -230,8 +236,19 @@ class ApprovalService
         return $memo;
     }
 
+    private function ensureActiveActor(User $actor): void
+    {
+        $freshActor = User::query()->find($actor->getKey());
+
+        if (! $freshActor || ! $freshActor->is_active) {
+            throw new DomainException('Akun Anda telah dinonaktifkan.');
+        }
+    }
+
     private function pendingApprovalFor(Memo $memo, User $actor): MemoApproval
     {
+        $this->ensureActiveActor($actor);
+
         if ($memo->status !== MemoStatus::Pending) {
             throw new DomainException('Memo ini tidak sedang menunggu persetujuan.');
         }
@@ -273,6 +290,8 @@ class ApprovalService
         array $amounts,
         UploadedFile $invoice,
     ): Memo {
+        $this->ensureActiveActor($actor);
+
         $memo = DB::transaction(function () use ($memo, $actor, $selectedItemIds, $quantities, $amounts, $invoice) {
             $memo = Memo::with('items')->lockForUpdate()->findOrFail($memo->id);
 
@@ -414,6 +433,8 @@ class ApprovalService
      */
     public function disburse(Memo $memo, User $actor): Memo
     {
+        $this->ensureActiveActor($actor);
+
         $memo = DB::transaction(function () use ($memo, $actor) {
             $memo = Memo::with('items')->lockForUpdate()->findOrFail($memo->id);
 
@@ -477,6 +498,8 @@ class ApprovalService
     /** @param  array<int, UploadedFile>  $files */
     public function storeRealization(Memo $memo, User $actor, array $files): Memo
     {
+        $this->ensureActiveActor($actor);
+
         $memo = DB::transaction(function () use ($memo, $actor, $files) {
             $memo = Memo::lockForUpdate()->findOrFail($memo->id);
 
@@ -517,6 +540,8 @@ class ApprovalService
     /** @param  array<int, UploadedFile>  $files */
     public function attach(Memo $memo, array $files, string $type, User $actor): void
     {
+        $this->ensureActiveActor($actor);
+
         foreach ($files as $file) {
             MemoAttachment::create([
                 'memo_id' => $memo->id,

@@ -158,7 +158,14 @@ class MemoRequest extends FormRequest
             $allowedMarketingActivityTypes,
         );
         $currentMarketingActivityType = data_get($memo?->pameran_details, 'activity_type');
-        if ($memo?->memo_kind === MemoKind::Pameran->value && $currentMarketingActivityType) {
+        if (
+            $memo?->memo_kind === MemoKind::Pameran->value
+            && $currentMarketingActivityType
+            && (
+                ! ($submitter instanceof User && MemoKind::isAdhUser($submitter))
+                || in_array($currentMarketingActivityType, $allowedMarketingActivityTypeValues, true)
+            )
+        ) {
             $allowedMarketingActivityTypeValues[] = $currentMarketingActivityType;
         }
 

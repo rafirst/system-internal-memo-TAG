@@ -17,6 +17,14 @@
             gap: 14px 18px;
             align-items: stretch;
         }
+        .memo-composer-grid-marketing {
+            grid-template-areas:
+                "general preview"
+                "detail preview"
+                "approvers guidance"
+                "attachment ."
+                "actions .";
+        }
         .memo-composer-grid > form,
         .memo-composer-grid > aside { display: contents; }
         .memo-composer-intro { display: grid; gap: 12px; margin-bottom: 14px; }
@@ -85,6 +93,16 @@
                     "guidance";
                 gap: 14px;
             }
+            .memo-composer-grid.memo-composer-grid-marketing {
+                grid-template-areas:
+                    "general"
+                    "detail"
+                    "approvers"
+                    "attachment"
+                    "actions"
+                    "preview"
+                    "guidance";
+            }
             .memo-composer-intro { margin-bottom: 14px; }
         }
         @media (max-width: 640px) {
@@ -137,7 +155,11 @@
     }
     $currentActivityTypeOption = \App\Enums\MarketingActivityType::tryFrom($initialPameran['activity_type']);
     if ($currentActivityTypeOption && ! in_array($currentActivityTypeOption, $activityTypeOptions, true)) {
-        $activityTypeOptions[] = $currentActivityTypeOption;
+        if (\App\Enums\MemoKind::isAdhUser($submitter)) {
+            $initialPameran['activity_type'] = $activityTypeOptions[0]->value;
+        } else {
+            $activityTypeOptions[] = $currentActivityTypeOption;
+        }
     }
     $initialItems = old('items', $memo
         ? $memo->items->map(fn ($i) => ['name' => $i->name, 'description' => $i->description, 'qty' => $i->qty, 'unit_price' => (float) $i->unit_price])->all()
@@ -378,7 +400,8 @@
         @endif
     </div>
 
-    <div class="memo-composer-grid">
+    <div class="memo-composer-grid"
+         :class="{ 'memo-composer-grid-marketing': memoKind === 'pameran' }">
             <form method="POST" enctype="multipart/form-data"
                   action="{{ $memo ? route('memos.update', $memo) : route('memos.store') }}">
                 @csrf

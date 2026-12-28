@@ -43,7 +43,7 @@ enum MemoKind: string
     {
         return match ($this) {
             self::Pengajuan => ['ADH CABANG', 'ADH HO', 'FINANCE'],
-            self::OperationalSales => ['ADH CABANG', 'KEPALA CABANG', 'ADH HO', 'FINANCE', 'DIREKTUR'],
+            self::OperationalSales => ['ADH CABANG', 'KEPALA CABANG', 'FINANCE', 'ADH HO', 'DIREKTUR'],
             self::OperationalAfterSales => ['ADH CABANG', 'KEPALA BENGKEL', 'KEPALA CABANG', 'FINANCE', 'ADH HO', 'DIREKTUR'],
             self::GASales => ['ADH CABANG', 'KACAB', 'HRD HO', 'FINANCE', 'DIREKTUR'],
             self::GAAfterSales => ['ADH CABANG', 'KABENG', 'KACAB', 'HRD HO', 'FINANCE', 'DIREKTUR'],
@@ -82,26 +82,31 @@ enum MemoKind: string
             }
 
             $labels = $marketingActivityType->approverLabels();
-            if (self::isHeadOfficeUser($submitter)) {
-                $labels = array_values(array_diff($labels, ['ADH CABANG', 'KACAB']));
-            }
             if (in_array('SPV MARCOMM', self::approverLabelsForUser($submitter), true)) {
                 $labels = array_values(array_diff($labels, ['SPV MARCOMM']));
             }
-
-            return $labels;
+        } else {
+            $labels = self::approverLabelsFor($value);
         }
 
-        $labels = self::approverLabelsFor($value);
-        if (! self::isHeadOfficeUser($submitter)) {
-            return $labels;
+        if (self::isHeadOfficeUser($submitter)) {
+            $labels = array_values(array_diff($labels, [
+                'ADH CABANG',
+                'KEPALA CABANG',
+                'KEPALA BENGKEL',
+                'KACAB',
+                'KABENG',
+            ]));
         }
 
-        $excludedLabels = $value === self::CR->value
-            ? ['ADH CABANG', 'KACAB']
-            : ['ADH CABANG'];
+        if (self::isAdhUser($submitter)) {
+            $ownApproverLabel = $value === self::HO->value
+                ? 'ADH'
+                : (self::isHeadOfficeUser($submitter) ? 'ADH HO' : 'ADH CABANG');
+            $labels = array_values(array_diff($labels, [$ownApproverLabel]));
+        }
 
-        return array_values(array_filter($labels, fn (string $label): bool => ! in_array($label, $excludedLabels, true)));
+        return $labels;
     }
 
     public static function headOfficePengajuanSignaturePriority(string $approverRoleSlug): int
@@ -131,11 +136,14 @@ enum MemoKind: string
             self::Pengajuan, self::OperationalSales, self::OperationalAfterSales => self::isAdminSubmitter($user)
                 || $user->hasRole('stock_ho')
                 || self::isCrOrConciergeUser($user)
-                || self::isMarcommUser($user),
+                || self::isMarcommUser($user)
+                || $user->hasRole('adh'),
             self::GASales, self::GAAfterSales => self::isAdminSubmitter($user) || $user->hasRole('ga', 'hrd'),
             self::Pembatalan => $user->hasRole('stock_ho'),
             self::HO => self::isHeadOfficeUser($user),
-            self::Pameran => self::isAdministrativeUser($user) || self::isMarcommUser($user),
+            self::Pameran => self::isAdministrativeUser($user)
+                || self::isMarcommUser($user)
+                || self::isAdhUser($user),
             self::CR => self::isCrOrConciergeUser($user),
         };
     }
@@ -153,6 +161,10 @@ enum MemoKind: string
      */
     public static function availableMarketingActivityTypesForSubmitter(User $submitter): array
     {
+        if (self::isAdhUser($submitter)) {
+            return [MarketingActivityType::PameranOutdoor, MarketingActivityType::Movex];
+        }
+
         if (self::isHeadOfficeUser($submitter) || $submitter->branch_id === null) {
             return [MarketingActivityType::PameranMall, MarketingActivityType::PameranOutdoor];
         }
@@ -164,6 +176,11 @@ enum MemoKind: string
     {
         return $user->office_type === 'head_office'
             || strtolower(trim((string) $user->branch?->name)) === 'head office';
+    }
+
+    public static function isAdhUser(User $user): bool
+    {
+        return strtolower(trim((string) $user->role?->slug)) === 'adh';
     }
 
     private static function isAdminSubmitter(User $user): bool
@@ -201,6 +218,11 @@ enum MemoKind: string
         $roleSlug = strtolower((string) $user->role?->slug);
         $jabatan = self::normalizeLabel((string) $user->jabatan);
         $officeType = (string) $user->office_type;
+        if ($officeType === '' && $user->branch_id !== null) {
+            $officeType = strtolower(trim((string) $user->branch?->name)) === 'head office'
+                ? 'head_office'
+                : 'branch';
+        }
         $labels = [];
 
         if (str_contains($jabatan, 'admin') || in_array($roleSlug, ['admin', 'administrator'], true)) {

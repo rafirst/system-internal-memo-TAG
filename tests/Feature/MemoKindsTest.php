@@ -71,6 +71,20 @@ class MemoKindsTest extends TestCase
         $headOfficeSubmitter->setRelation('role', new Role(['slug' => 'spv']));
         $headOfficeSubmitter->setRelation('division', new Division(['code' => 'MD', 'name' => 'Marcomm']));
 
+        $branchAdhSubmitter = new User([
+            'branch_id' => 1,
+            'office_type' => 'branch',
+        ]);
+        $branchAdhSubmitter->setRelation('role', new Role(['slug' => 'adh']));
+        $branchAdhSubmitter->setRelation('branch', new Branch(['name' => 'Palembang']));
+
+        $headOfficeAdhSubmitter = new User([
+            'branch_id' => 2,
+            'office_type' => 'head_office',
+        ]);
+        $headOfficeAdhSubmitter->setRelation('role', new Role(['slug' => 'adh']));
+        $headOfficeAdhSubmitter->setRelation('branch', new Branch(['name' => 'Head Office']));
+
         $this->assertSame(
             ['ADH HO', 'FINANCE HO', 'DIREKTUR'],
             MemoKind::approverLabelsForSubmitter(
@@ -111,6 +125,59 @@ class MemoKindsTest extends TestCase
             [MarketingActivityType::PameranMall, MarketingActivityType::PameranOutdoor],
             MemoKind::availableMarketingActivityTypesForSubmitter($headOfficeSubmitter),
         );
+        $this->assertSame(
+            [MarketingActivityType::PameranOutdoor, MarketingActivityType::Movex],
+            MemoKind::availableMarketingActivityTypesForSubmitter($branchAdhSubmitter),
+        );
+        $this->assertSame(
+            [MarketingActivityType::PameranOutdoor, MarketingActivityType::Movex],
+            MemoKind::availableMarketingActivityTypesForSubmitter($headOfficeAdhSubmitter),
+        );
+        $this->assertContains(MemoKind::Pameran, MemoKind::availableForSubmitter($branchAdhSubmitter));
+        $this->assertContains(MemoKind::Pameran, MemoKind::availableForSubmitter($headOfficeAdhSubmitter));
+        $this->assertNotContains(MemoKind::HO, MemoKind::availableForSubmitter($branchAdhSubmitter));
+        $this->assertSame(
+            ['KACAB', 'SPV MARCOMM', 'ADH HO', 'FINANCE HO', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(
+                MemoKind::Pameran->value,
+                $branchAdhSubmitter,
+                MarketingActivityType::PameranOutdoor->value,
+            ),
+        );
+        $this->assertSame(
+            ['ADH HO', 'FINANCE'],
+            MemoKind::approverLabelsForSubmitter(MemoKind::Pengajuan->value, $branchAdhSubmitter),
+        );
+        $this->assertSame(
+            ['SPV MARCOMM', 'FINANCE HO', 'DIREKTUR'],
+            MemoKind::approverLabelsForSubmitter(
+                MemoKind::Pameran->value,
+                $headOfficeAdhSubmitter,
+                MarketingActivityType::PameranOutdoor->value,
+            ),
+        );
+        $this->assertSame(
+            ['FINANCE', 'DIREKTUR', 'MARKOM'],
+            MemoKind::approverLabelsForSubmitter(MemoKind::HO->value, $headOfficeAdhSubmitter),
+        );
+    }
+
+    public function test_head_office_submitters_skip_branch_only_approvers(): void
+    {
+        $headOfficeSubmitter = new User(['office_type' => 'head_office']);
+        $expectedLabelsByMemoKind = [
+            MemoKind::OperationalSales->value => ['FINANCE', 'ADH HO', 'DIREKTUR'],
+            MemoKind::OperationalAfterSales->value => ['FINANCE', 'ADH HO', 'DIREKTUR'],
+            MemoKind::GASales->value => ['HRD HO', 'FINANCE', 'DIREKTUR'],
+            MemoKind::GAAfterSales->value => ['HRD HO', 'FINANCE', 'DIREKTUR'],
+        ];
+
+        foreach ($expectedLabelsByMemoKind as $memoKind => $expectedLabels) {
+            $this->assertSame(
+                $expectedLabels,
+                MemoKind::approverLabelsForSubmitter($memoKind, $headOfficeSubmitter),
+            );
+        }
     }
 
     public function test_memo_categories_are_available_only_to_their_allowed_submitters(): void
@@ -133,6 +200,14 @@ class MemoKindsTest extends TestCase
         $marcommUser = new User;
         $marcommUser->setRelation('role', new Role(['slug' => 'staff']));
         $marcommUser->setRelation('division', new Division(['code' => 'MD', 'name' => 'Marcomm']));
+        $branchAdhUser = new User;
+        $branchAdhUser->setRelation('role', new Role(['slug' => 'adh']));
+        $branchAdhUser->setRelation('branch', new Branch(['name' => 'Palembang']));
+        $branchAdhUser->branch_id = 1;
+        $headOfficeAdhUser = new User;
+        $headOfficeAdhUser->setRelation('role', new Role(['slug' => 'adh']));
+        $headOfficeAdhUser->setRelation('branch', new Branch(['name' => 'Head Office']));
+        $headOfficeAdhUser->branch_id = 2;
 
         $this->assertContains(MemoKind::Pengajuan, MemoKind::availableForSubmitter($administrator));
         $this->assertContains(MemoKind::OperationalSales, MemoKind::availableForSubmitter($administrator));
@@ -177,6 +252,10 @@ class MemoKindsTest extends TestCase
             MemoKind::OperationalSales,
             MemoKind::OperationalAfterSales,
         ], MemoKind::availableForSubmitter($marcommUser));
+        $this->assertContains(MemoKind::Pengajuan, MemoKind::availableForSubmitter($branchAdhUser));
+        $this->assertContains(MemoKind::HO, MemoKind::availableForSubmitter($headOfficeAdhUser));
+        $this->assertContains('ADH CABANG', MemoKind::approverLabelsForUser($branchAdhUser));
+        $this->assertContains('ADH HO', MemoKind::approverLabelsForUser($headOfficeAdhUser));
     }
 
     public function test_cr_and_concierge_roles_are_matched_without_case_sensitivity(): void

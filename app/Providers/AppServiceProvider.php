@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -23,6 +25,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Gate::before(function (User $user, string $ability): ?bool {
+            $freshUser = User::query()->find($user->getAuthIdentifier());
+
+            return $freshUser && $freshUser->is_active ? null : false;
+        });
+
         RateLimiter::for('login', function (Request $request): array {
             $limits = [
                 Limit::perMinute(10)->by('login-ip:'.$request->ip()),
