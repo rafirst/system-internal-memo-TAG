@@ -16,6 +16,7 @@ class RoleSeeder extends Seeder
             'admin_keuangan' => 'Admin Keuangan',
             'admin_finance' => 'Admin Finance',
             'finance' => 'FINANCE',
+            'finance_ho' => 'FINANCE HO',
             'hr' => 'HR',
             'ga' => 'GA',
             'stock_ho' => 'STOCK HO',

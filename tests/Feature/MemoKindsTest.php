@@ -50,6 +50,16 @@ class MemoKindsTest extends TestCase
         );
     }
 
+    public function test_finance_ho_role_is_recognized_as_a_head_office_finance_approver(): void
+    {
+        $financeHo = new User;
+        $financeHo->setRelation('role', new Role(['slug' => 'finance_ho']));
+
+        $this->assertTrue($financeHo->isFinance());
+        $this->assertContains('FINANCE', MemoKind::approverLabelsForUser($financeHo));
+        $this->assertContains('FINANCE HO', MemoKind::approverLabelsForUser($financeHo));
+    }
+
     public function test_memo_kind_display_labels_are_updated(): void
     {
         $this->assertSame('Operasional Administrasi', MemoKind::Pengajuan->label());

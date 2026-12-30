@@ -9,6 +9,7 @@ use App\Models\Division;
 use App\Models\Memo;
 use App\Models\Role;
 use App\Models\User;
+use App\Notifications\MemoNotification;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -79,7 +80,7 @@ class PartialItemPaymentTest extends TestCase
         Storage::fake('local');
         $division = Division::create(['name' => 'Keuangan', 'code' => 'FIN']);
         $branch = Branch::create(['name' => 'Kantor Pusat', 'city' => 'Palembang']);
-        $finance = $this->createUser('Finance', 'finance', $division, $branch);
+        $finance = $this->createUser('Finance HO', 'finance_ho', $division, $branch);
         $submitter = $this->createUser('Pengaju Memo', 'staff', $division, $branch);
         $memo = $this->createMemo($submitter, $division, $branch);
         $desk = $memo->items()->create([
@@ -114,6 +115,11 @@ class PartialItemPaymentTest extends TestCase
         $this->assertSame(MemoStatus::Approved, $memo->fresh()->status);
         $this->assertNull($memo->fresh()->payment_location_selected_by);
         $this->assertEquals(180000, $memo->fresh()->latestPaymentSelection()['total']);
+        Notification::assertSentTo(
+            $finance,
+            MemoNotification::class,
+            fn (MemoNotification $notification): bool => $notification->title === 'Verifikasi pembayaran siap diproses',
+        );
         $this->assertDatabaseHas('memo_attachments', [
             'memo_id' => $memo->id,
             'type' => 'payment_invoice',
@@ -126,12 +132,17 @@ class PartialItemPaymentTest extends TestCase
         $this->assertNull($memo->fresh()->payment_location_selected_by);
 
         $this->actingAs($finance)
+            ->get(route('payments.index'))
+            ->assertOk()
+            ->assertSeeText($memo->memo_number);
+
+        $this->actingAs($finance)
             ->get(route('payments.show', $memo))
             ->assertOk()
             ->assertSeeText('Nominal Pembayaran Terverifikasi')
             ->assertSeeText('Invoice/Kwitansi Verifikasi')
             ->assertSeeText('Rp 180.000,-')
-            ->assertSeeText('Catat Pembayaran')
+            ->assertSeeText('Upload Pembayaran')
             ->assertDontSee('name="selected_items[]"', false)
             ->assertDontSee('name="quantities[', false);
 
@@ -313,7 +324,7 @@ class PartialItemPaymentTest extends TestCase
         $this->actingAs($finance)
             ->get(route('payments.show', $memo))
             ->assertOk()
-            ->assertSeeText('Catat Pembayaran')
+            ->assertSeeText('Upload Pembayaran')
             ->assertSeeText('Total Revisi')
             ->assertSeeText('Rp 475.000,-')
             ->assertSeeText('Rp 950.000,-')

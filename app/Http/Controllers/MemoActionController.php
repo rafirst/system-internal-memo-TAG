@@ -76,6 +76,10 @@ class MemoActionController extends Controller
             $this->service->attach($memo, $data['files'], 'payment_proof', $request->user());
         }
 
+        if ($memo->payment_location === 'head_office') {
+            $this->service->notifyAdhOfPaymentLocation($memo);
+        }
+
         return redirect()->route('payments.show', $memo)
             ->with('success', 'Pembayaran berhasil dicatat dan memo ditandai sudah dicairkan.');
     }

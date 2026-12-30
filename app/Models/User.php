@@ -49,7 +49,7 @@ class User extends Authenticatable
 
     public function isFinance(): bool
     {
-        return $this->hasRole('admin_keuangan', 'admin_finance', 'finance');
+        return $this->hasRole('admin_keuangan', 'admin_finance', 'finance', 'finance_ho');
     }
 
     public function isAdh(): bool

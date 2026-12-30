@@ -495,6 +495,26 @@ class ApprovalService
         return $memo;
     }
 
+    public function notifyAdhOfPaymentLocation(Memo $memo): void
+    {
+        $adhUsers = User::whereHas('role', fn ($query) => $query->where('slug', 'adh'))
+            ->where('branch_id', $memo->branch_id)
+            ->where('is_active', true)
+            ->get();
+
+        if ($memo->payment_location === 'head_office') {
+            $title = 'Pembayaran ditangani Finance HO';
+            $message = "Pembayaran memo {$memo->memo_number} telah dicatat oleh Finance HO. ADH cabang tidak perlu mengunggah bukti pembayaran.";
+        } elseif ($memo->payment_location === 'branch') {
+            $title = 'Pembayaran diteruskan ke ADH cabang';
+            $message = "Pembayaran memo {$memo->memo_number} diteruskan kepada ADH cabang untuk dibayarkan dan diunggah bukti pembayarannya.";
+        } else {
+            throw new DomainException('Lokasi pembayaran memo belum ditentukan.');
+        }
+
+        $this->sendInApp($adhUsers, $memo, $title, $message);
+    }
+
     /** @param  array<int, UploadedFile>  $files */
     public function storeRealization(Memo $memo, User $actor, array $files): Memo
     {
@@ -598,7 +618,7 @@ class ApprovalService
 
     private function financeUsers(): Collection
     {
-        return User::whereHas('role', fn ($q) => $q->whereIn('slug', ['admin_keuangan', 'admin_finance', 'finance']))
+        return User::whereHas('role', fn ($q) => $q->whereIn('slug', ['admin_keuangan', 'admin_finance', 'finance', 'finance_ho']))
             ->where('is_active', true)
             ->get();
     }

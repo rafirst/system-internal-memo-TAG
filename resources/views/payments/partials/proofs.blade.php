@@ -1,15 +1,40 @@
+@php
+    $paymentAttachments = $memo->attachments->whereIn('type', ['payment_proof', 'payment_document']);
+    $latestPaymentProof = $paymentAttachments
+        ->where('type', 'payment_proof')
+        ->sortByDesc('created_at')
+        ->first();
+@endphp
+
 <section class="rounded-xl border border-slate-100 bg-white p-3 shadow-sm sm:p-4" aria-label="Bukti Pembayaran">
-    <h2 class="flex items-center gap-2 text-xs font-bold text-slate-800">
-        <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-        </span>
-        Bukti Pembayaran
-    </h2>
+    <div class="flex items-start justify-between gap-3">
+        <h2 class="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+            </span>
+            Bukti Pembayaran
+        </h2>
+        @if($latestPaymentProof)
+            <p class="shrink-0 text-right text-[9px] text-slate-500">
+                <span class="block">Tanggal upload payment</span>
+                <time datetime="{{ $latestPaymentProof->created_at->toIso8601String() }}" class="mt-0.5 block font-semibold text-slate-700">
+                    {{ $latestPaymentProof->created_at->format('d M Y') }}
+                </time>
+            </p>
+        @endif
+    </div>
+
+    @if($memo->payment_location === 'head_office' && auth()->user()->isAdh())
+        <div class="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-[10px] leading-relaxed text-emerald-800">
+            <p class="font-semibold">Pembayaran HO oleh Finance HO</p>
+            <p class="mt-0.5">ADH cabang tidak perlu mengunggah bukti pembayaran.</p>
+        </div>
+    @endif
 
     <div class="mt-4 border-t border-slate-100 pt-4">
         <h3 class="mb-2 text-xs font-bold text-slate-800">Dokumen Tersimpan</h3>
         <div class="space-y-2">
-            @forelse($memo->attachments->whereIn('type', ['payment_proof', 'payment_document']) as $attachment)
+            @forelse($paymentAttachments as $attachment)
                 @php
                     $extension = strtoupper(pathinfo($attachment->original_name, PATHINFO_EXTENSION) ?: 'FILE');
                 @endphp

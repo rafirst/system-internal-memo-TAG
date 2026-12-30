@@ -11,9 +11,11 @@ use App\Models\MemoApproval;
 use App\Models\MemoAttachment;
 use App\Models\Role;
 use App\Models\User;
+use App\Notifications\MemoNotification;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -111,9 +113,11 @@ class PaymentWorkflowTest extends TestCase
     public function test_finance_can_select_head_office_and_disburse_with_one_submission(): void
     {
         Storage::fake('local');
+        Notification::fake();
 
         $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
         $submitter = $this->createUser('Pengaju Memo', 'staff');
+        $adh = $this->createUser('ADH Cabang', 'adh');
         $memo = $this->createMemo($submitter, MemoStatus::Approved, 'Memo Belum Dipilih Lokasi');
 
         $this->actingAs($finance)
@@ -157,6 +161,22 @@ class PaymentWorkflowTest extends TestCase
             'original_name' => 'bukti-ho.jpeg',
             'uploaded_by' => $finance->id,
         ]);
+
+        $this->actingAs($adh)
+            ->get(route('payments.show', $memo))
+            ->assertOk()
+            ->assertSeeText('Pembayaran HO')
+            ->assertSeeText('ADH cabang tidak perlu mengunggah bukti pembayaran.')
+            ->assertSeeText('Tanggal unggah terakhir')
+            ->assertSeeText(now()->format('d M Y'))
+            ->assertDontSee('id="branch-payment-proof-files"', false);
+
+        Notification::assertSentTo(
+            $adh,
+            MemoNotification::class,
+            fn (MemoNotification $notification): bool => $notification->title === 'Pembayaran ditangani Finance HO'
+                && $notification->via($adh) === ['database'],
+        );
     }
 
     public function test_finance_can_add_a_payment_note_while_a_memo_is_ready_for_disbursement(): void
@@ -319,6 +339,7 @@ class PaymentWorkflowTest extends TestCase
     public function test_finance_can_route_payment_to_branch_and_matching_adh_can_disburse_it(): void
     {
         Storage::fake('local');
+        Notification::fake();
 
         $finance = $this->createUser('Admin Keuangan', 'admin_keuangan');
         $branch = Branch::create(['name' => 'Palembang', 'city' => 'Palembang']);
@@ -369,6 +390,12 @@ class PaymentWorkflowTest extends TestCase
 
         $this->assertSame('branch', $memo->fresh()->payment_location);
         $this->assertSame($finance->id, $memo->fresh()->payment_location_selected_by);
+        Notification::assertSentTo(
+            $adh,
+            MemoNotification::class,
+            fn (MemoNotification $notification): bool => $notification->title === 'Pembayaran diteruskan ke ADH cabang'
+                && $notification->via($adh) === ['database'],
+        );
 
         MemoApproval::create([
             'memo_id' => $memo->id,

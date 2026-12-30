@@ -181,6 +181,7 @@ class PaymentController extends Controller
             'payment_location_selected_by' => $request->user()->id,
             'payment_location_selected_at' => now(),
         ]);
+        $this->service->notifyAdhOfPaymentLocation($memo);
 
         return redirect()->route('payments.show', $memo)
             ->with('success', 'Lokasi pembayaran berhasil diteruskan ke ADH.');

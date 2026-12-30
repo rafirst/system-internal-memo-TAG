@@ -113,7 +113,7 @@ enum MemoKind: string
     {
         return match ($approverRoleSlug) {
             'adh', 'admin_finance' => 0,
-            'admin_keuangan', 'finance' => 2,
+            'admin_keuangan', 'finance', 'finance_ho' => 2,
             default => 1,
         };
     }
@@ -240,12 +240,12 @@ enum MemoKind: string
         if (($roleSlug === 'adh' || str_starts_with($jabatan, 'adh ')) && ! str_contains($jabatan, 'adh cabang') && ! str_contains($jabatan, 'adh ho')) {
             $labels[] = 'ADH';
         }
-        $isFinance = in_array($roleSlug, ['finance', 'admin_finance', 'admin_keuangan'], true)
+        $isFinance = in_array($roleSlug, ['finance', 'finance_ho', 'admin_finance', 'admin_keuangan'], true)
             || str_contains($jabatan, 'finance')
             || str_contains($jabatan, 'keuangan');
         if ($isFinance) {
             $labels[] = 'FINANCE';
-            if (self::isHeadOfficeUser($user)) {
+            if (self::isHeadOfficeUser($user) || $roleSlug === 'finance_ho') {
                 $labels[] = 'FINANCE HO';
             }
         }
